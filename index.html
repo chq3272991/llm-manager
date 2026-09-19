@@ -1,0 +1,1650 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>local-llm Web 控制面板</title>
+  <style>
+    :root {
+      --bg: #1a1a2e;
+      --card: #16213e;
+      --accent: #0f3460;
+      --text: #e2e2e2;
+      --muted: #888;
+      --green: #2ecc71;
+      --red: #e74c3c;
+      --yellow: #f39c12;
+      --border: #2a2a4a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 900px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin-bottom: 20px; color: #fff; }
+    h2 { font-size: 1.1rem; margin: 20px 0 10px; color: #ccc; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .row { display: flex; gap: 16px; flex-wrap: wrap; }
+    .col { flex: 1; min-width: 200px; }
+
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    select, input[type="text"], input[type="number"], input[type="password"], textarea {
+      width: 100%;
+      padding: 8px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    textarea { font-family: monospace; font-size: 0.8rem; resize: vertical; min-height: 120px; }
+    select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+
+    .btn-group { display: flex; gap: 10px; margin-top: 12px; }
+    .btn {
+      padding: 10px 24px;
+      border: none;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: opacity 0.2s;
+      font-weight: 600;
+    }
+    .btn:hover { opacity: 0.85; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-start { background: var(--green); color: #fff; }
+    .btn-stop { background: var(--red); color: #fff; }
+    .btn-refresh { background: var(--accent); color: #fff; }
+    .btn-copy {
+      background: var(--accent);
+      color: #fff;
+      padding: 8px 14px;
+      font-size: 0.85rem;
+      flex-shrink: 0;
+    }
+    .api-key-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .api-key-row input { flex: 1; min-width: 0; }
+    .field-hint {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 4px;
+      line-height: 1.45;
+    }
+    .locked-hint {
+      display: none;
+      font-size: 0.8rem;
+      color: var(--yellow);
+      margin: 0 0 12px;
+      padding: 8px 10px;
+      background: rgba(243, 156, 18, 0.1);
+      border: 1px solid rgba(243, 156, 18, 0.35);
+      border-radius: 4px;
+    }
+    .card.form-locked select,
+    .card.form-locked input:not([type="checkbox"]) {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+    .card.form-locked .checkbox-row {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+    .policy-save-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 12px;
+    }
+    .policy-save-status {
+      font-size: 0.85rem;
+      min-height: 1.25em;
+      flex: 1;
+      min-width: 180px;
+    }
+    .policy-save-status.ok { color: var(--green); line-height: 1.45; }
+    .policy-save-status.err { color: var(--red); }
+    .policy-save-status.dirty { color: var(--yellow); }
+    .policy-save-status:not(.ok):not(.err):not(.dirty) { color: var(--muted); }
+    .btn-save-policy.btn-saved {
+      background: var(--green);
+      color: #fff;
+    }
+    .vision-block {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .vision-block label.checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    .vision-block input[type="checkbox"] {
+      width: auto;
+      accent-color: var(--green);
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      margin-top: 12px;
+      font-size: 0.9rem;
+    }
+    .status-dot {
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .status.running .status-dot { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .status.error .status-dot { background: var(--red); }
+    .status-msg { flex: 1; }
+    .status.api-url { color: var(--muted); font-size: 0.8rem; }
+
+    .log-box {
+      background: #0d0d1a;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 10px;
+      font-family: "Cascadia Code", "Fira Code", Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.5;
+      max-height: 350px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .log-box .line-ok { color: #aaa; }
+    .log-box .line-err { color: var(--red); }
+    .log-box .line-info { color: var(--green); }
+
+    .log-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .log-tab {
+      padding: 6px 14px;
+      font-size: 0.8rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: rgba(255,255,255,0.04);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .log-tab:hover { color: #ccc; border-color: #555; }
+    .log-tab.active {
+      color: var(--green);
+      border-color: var(--green);
+      background: rgba(76, 175, 80, 0.08);
+    }
+    .log-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      margin-bottom: 10px;
+    }
+    .log-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .log-toggle input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .log-toggle-track {
+      position: relative;
+      width: 40px;
+      height: 22px;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .log-toggle-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #888;
+      transition: transform 0.2s, background 0.2s;
+    }
+    .log-toggle input:checked + .log-toggle-track {
+      background: rgba(76, 175, 80, 0.25);
+      border-color: var(--green);
+    }
+    .log-toggle input:checked + .log-toggle-track::after {
+      transform: translateX(18px);
+      background: var(--green);
+    }
+    .log-box-header {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 6px;
+    }
+
+    .api-url-display {
+      margin-top: 8px;
+      padding: 8px 12px;
+      background: rgba(255,255,255,0.05);
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 0.85rem;
+      color: #7f8cfa;
+      word-break: break-all;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 14px; height: 14px;
+      border: 2px solid var(--muted);
+      border-top-color: var(--green);
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-overlay {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.5);
+      z-index: 100;
+      justify-content: center; align-items: center;
+    }
+    .loading-overlay.active { display: flex; }
+    .loading-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 30px 40px;
+      text-align: center;
+    }
+
+    .sys-info-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .sys-info-toolbar .btn-refresh { margin: 0; padding: 8px 16px; font-size: 0.85rem; }
+    .sys-info-block { margin-top: 14px; }
+    .sys-info-block h3 {
+      font-size: 0.9rem;
+      color: #aaa;
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+    .sys-info-table {
+      width: 100%;
+      font-size: 0.82rem;
+      border-collapse: collapse;
+    }
+    .sys-info-table td {
+      padding: 5px 8px;
+      vertical-align: top;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .sys-info-table td:first-child {
+      color: var(--muted);
+      width: 36%;
+      white-space: nowrap;
+    }
+    .sys-info-table code {
+      font-size: 0.78rem;
+      word-break: break-all;
+    }
+    .check-list { list-style: none; }
+    .check-list li {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 7px 0;
+      font-size: 0.82rem;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+      line-height: 1.45;
+    }
+    .check-badge {
+      flex-shrink: 0;
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-weight: 600;
+      margin-top: 1px;
+    }
+    .check-badge.ok { background: rgba(46,204,113,0.22); color: var(--green); }
+    .check-badge.bad { background: rgba(231,76,60,0.22); color: var(--red); }
+    .check-badge.warn { background: rgba(243,156,18,0.22); color: var(--yellow); }
+    .check-detail { color: #bbb; flex: 1; word-break: break-word; }
+    .check-label { color: var(--text); font-weight: 500; }
+    .sys-info-placeholder { color: var(--muted); font-size: 0.85rem; }
+    .sys-issues {
+      margin-top: 10px;
+      font-size: 0.82rem;
+      color: var(--yellow);
+      line-height: 1.5;
+    }
+
+    .card-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 0 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-title-row h2 {
+      margin: 0;
+      padding: 0;
+      border: none;
+      flex: 1;
+    }
+    .btn-collapse {
+      flex-shrink: 0;
+      padding: 4px 12px;
+      font-size: 0.78rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: rgba(255,255,255,0.04);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .btn-collapse:hover { color: #ccc; border-color: #555; }
+    .card.collapsed .card-collapsible { display: none; }
+
+    .label-with-help {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .checkbox-row .label-text { flex: 0 1 auto; }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      cursor: pointer;
+      color: var(--text);
+      font-size: 0.9rem;
+      margin-bottom: 0;
+    }
+    .checkbox-row input[type="checkbox"] {
+      width: auto;
+      accent-color: var(--green);
+      flex-shrink: 0;
+    }
+    .help-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .help-btn {
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      border: 1px solid rgba(136,136,136,0.65);
+      background: rgba(255,255,255,0.06);
+      color: var(--muted);
+      font-size: 0.68rem;
+      font-weight: 700;
+      line-height: 1;
+      padding: 0;
+      cursor: help;
+    }
+    .help-btn:hover,
+    .help-wrap.open .help-btn,
+    .help-wrap.hover-open .help-btn {
+      color: var(--green);
+      border-color: var(--green);
+    }
+    .help-popover {
+      display: none;
+      position: absolute;
+      z-index: 60;
+      left: 0;
+      top: calc(100% + 6px);
+      min-width: 240px;
+      max-width: min(380px, 92vw);
+      padding: 10px 12px;
+      font-size: 0.75rem;
+      line-height: 1.45;
+      color: #ccc;
+      font-weight: normal;
+      background: #1e2a45;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      pointer-events: none;
+    }
+    .help-wrap.open .help-popover,
+    .help-wrap.hover-open .help-popover {
+      display: block;
+      pointer-events: auto;
+    }
+    .help-popover code {
+      font-size: 0.72rem;
+      word-break: break-word;
+    }
+    .help-wrap.help-popover-up .help-popover {
+      top: auto;
+      bottom: calc(100% + 6px);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🖥️ local-llm Web 控制面板</h1>
+
+    <!-- System / environment -->
+    <div class="card" id="card-system-info">
+      <div class="card-title-row">
+        <h2>本机环境与依赖</h2>
+        <button type="button" class="btn-collapse" id="btn-toggle-system-info" aria-expanded="true" aria-controls="system-info-collapsible">收起</button>
+      </div>
+      <div id="system-info-collapsible" class="card-collapsible">
+        <div class="sys-info-toolbar">
+          <div id="system-info-status" class="status">
+            <span class="status-dot"></span>
+            <span class="status-msg sys-info-placeholder">正在检测硬件与 llama 运行环境…</span>
+          </div>
+          <button type="button" class="btn btn-refresh" onclick="loadSystemInfo()">重新检测</button>
+        </div>
+        <div id="system-info-body" class="sys-info-placeholder">请稍候，首次检测会调用 nvidia-smi 与 llama-server --list-devices。</div>
+      </div>
+    </div>
+
+    <!-- Profile Selection -->
+    <div class="card" id="card-launch-profile">
+      <h2>1. 选择模型预设</h2>
+      <p class="locked-hint" id="launch-locked-hint-profile">服务运行中，预设与 GGUF 已锁定；请先停止服务后再修改。</p>
+      <div class="row">
+        <div class="col">
+          <label for="profile-select" class="label-with-help">
+            <span class="label-text">Profile</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="Profile 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">选择模型预设（如 Qwen3.6-35B、Qwen3.8-27B）。会加载该预设的默认端口、上下文、KV Cache、Batch 等启动参数，并决定扫描哪个 models 目录。</span>
+            </span>
+          </label>
+          <select id="profile-select" onchange="onProfileChanged()">
+            <option value="">-- 加载中 --</option>
+          </select>
+        </div>
+        <div class="col">
+          <label for="gguf-select" class="label-with-help">
+            <span class="label-text">GGUF 模型文件</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="GGUF 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">自动列出当前 Profile 对应目录下的主模型 GGUF（通常排除 mmproj、MTP 等附属文件）。服务运行中不可更换。</span>
+            </span>
+          </label>
+          <select id="gguf-select">
+            <option value="">-- 请先选择 Profile --</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Parameters -->
+    <div class="card" id="card-launch-params">
+      <h2>2. 启动参数</h2>
+      <p class="locked-hint" id="launch-locked-hint-params">服务运行中，启动参数已锁定；请先停止服务后再修改。</p>
+      <div class="row">
+        <div class="col">
+          <label for="port-input" class="label-with-help">
+            <span class="label-text">对外 API 端口 (Port)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="端口说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">客户端 OpenAI Base URL 使用此端口（默认 18791）。llama-server 实际监听 <strong>端口+1</strong>（如 18792），且仅本机 127.0.0.1；请勿直连 llama 端口。</span>
+            </span>
+          </label>
+          <input type="number" id="port-input" value="18791">
+        </div>
+        <div class="col">
+          <label for="ctx-select" class="label-with-help">
+            <span class="label-text">上下文长度 (CTX)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="CTX 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip"><code>-c</code>：KV 缓存可容纳的最大 token 数。越大占显存越多；OOM 时优先减小 CTX 或 KV 量化类型。</span>
+            </span>
+          </label>
+          <select id="ctx-select" onchange="onCtxSelectChange()">
+            <option value="4096">4096（4K，冒烟 / 极限省显存）</option>
+            <option value="8192">8192（8K，省显存 / Vision 常用）</option>
+            <option value="12288">12288（12K）</option>
+            <option value="16384">16384（16K）</option>
+            <option value="32768">32768（32K）</option>
+            <option value="65536">65536（64K）</option>
+            <option value="98304">98304（96K）</option>
+            <option value="131072">131072（128K）</option>
+            <option value="163840">163840（160K）</option>
+            <option value="196608">196608（192K）</option>
+            <option value="262144">262144（262K，Qwen3.8 原生上限）</option>
+            <option value="custom">自定义…</option>
+          </select>
+          <input type="number" id="ctx-custom" value="131072" min="512" step="512" style="display:none;margin-top:8px;" aria-label="自定义上下文长度">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label for="ctk-input" class="label-with-help">
+            <span class="label-text">KV Cache Type K</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="KV K 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip"><code>--cache-type-k</code>：注意力 K 缓存量化。Qwen3.6 预设常用 q8_0，Qwen3.8 常用 q4_0。</span>
+            </span>
+          </label>
+          <select id="ctk-input">
+            <option value="q4_0">q4_0（省显存）</option>
+            <option value="q8_0">q8_0（质量更好，K 维更占显存）</option>
+            <option value="q4_1">q4_1</option>
+            <option value="q8_1">q8_1</option>
+            <option value="f16">f16（最大显存）</option>
+          </select>
+        </div>
+        <div class="col">
+          <label for="ctv-input" class="label-with-help">
+            <span class="label-text">KV Cache Type V</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="KV V 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip"><code>--cache-type-v</code>：V 缓存量化。长上下文时 q4_0 可显著省显存。</span>
+            </span>
+          </label>
+          <select id="ctv-input">
+            <option value="q4_0">q4_0（推荐，平衡）</option>
+            <option value="q8_0">q8_0</option>
+            <option value="q4_1">q4_1</option>
+            <option value="q8_1">q8_1</option>
+            <option value="f16">f16</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label for="batch-input" class="label-with-help">
+            <span class="label-text">Batch Size (-b)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="Batch 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">物理 batch 上限，影响吞吐与峰值显存；一般保持预设 2048，OOM 时可改为 512～1024。</span>
+            </span>
+          </label>
+          <input type="number" id="batch-input" value="2048">
+        </div>
+        <div class="col">
+          <label for="ubatch-input" class="label-with-help">
+            <span class="label-text">U Batch Size (-ub)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="U Batch 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">微 batch 大小，与 -b 配合；默认 512 即可，显存紧张时可同步调小。</span>
+            </span>
+          </label>
+          <input type="number" id="ubatch-input" value="512">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label for="bind-input" class="label-with-help">
+            <span class="label-text">代理监听地址 (Bind)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="Bind 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">API 代理（对外端口）的 <code>--host</code> 等价设置。llama 进程固定 127.0.0.1，不随此项改变。</span>
+            </span>
+          </label>
+          <select id="bind-input">
+            <option value="0.0.0.0">0.0.0.0（局域网可访问 API 代理）</option>
+            <option value="127.0.0.1">127.0.0.1（仅本机访问 API 代理）</option>
+          </select>
+        </div>
+        <div class="col">
+          <label for="api-key-input" class="label-with-help">
+            <span class="label-text">API Key</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="API Key 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip"><code>--api-key</code>：客户端请求头需 <code>Authorization: Bearer &lt;此 Key&gt;</code>。与 bat 默认一致时可不改。</span>
+            </span>
+          </label>
+          <div class="api-key-row">
+            <input type="password" id="api-key-input" value="sk-local-qwen38-18791" autocomplete="off">
+            <button type="button" class="btn btn-copy" id="btn-copy-api-key" onclick="copyApiKey()" title="复制到剪贴板">复制 Key</button>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label for="ngl-input" class="label-with-help">
+            <span class="label-text">GPU 层数 (--n-gpu-layers / ngl)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="ngl 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">RTX 3090 单卡建议填 <strong>all</strong>（全部层上 GPU）。若显存不足（OOM），可改为数字如 <strong>80</strong>、<strong>60</strong> 把部分层放到 CPU 以省显存，但速度会明显变慢；更常见应先降低 CTX 或 KV 量化（q4_0）。请勿在 PowerShell 里用短选项 -ngl。</span>
+            </span>
+          </label>
+          <input type="text" id="ngl-input" value="all" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="vision-block" id="vision-block" style="display:none;">
+        <label class="checkbox-row">
+          <input type="checkbox" id="enable-mmproj" onchange="onVisionToggle()">
+          <span class="label-text">启用 Vision（多模态 / mmproj，识图）</span>
+          <span class="help-wrap help-popover-up">
+            <button type="button" class="help-btn" aria-label="Vision 说明" aria-expanded="false">?</button>
+            <span class="help-popover" role="tooltip">需与 Qwen3.8 主模型同目录的 mmproj 文件（如 mmproj-BF16.gguf）。若显存紧张，可自行将 CTX 降到 8192～16384。</span>
+          </span>
+        </label>
+        <div class="row" style="margin-top:10px;">
+          <div class="col">
+            <label for="mmproj-select" class="label-with-help">
+              <span class="label-text">mmproj 文件</span>
+              <span class="help-wrap">
+                <button type="button" class="help-btn" aria-label="mmproj 说明" aria-expanded="false">?</button>
+                <span class="help-popover" role="tooltip"><code>--mmproj</code>：与 Qwen3.8 主 GGUF 同目录；启用后客户端可发送图片。与主模型版本需匹配。</span>
+              </span>
+            </label>
+            <select id="mmproj-select" disabled>
+              <option value="">-- 未找到 mmproj --</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="card-chat-policy">
+      <h2 class="label-with-help" style="border-bottom:1px solid var(--border);padding-bottom:6px;margin-top:0;">
+        <span class="label-text">3. 对话策略（API 代理注入）</span>
+        <span class="help-wrap">
+          <button type="button" class="help-btn" aria-label="对话策略说明" aria-expanded="false">?</button>
+          <span class="help-popover" role="tooltip">经对外 API 端口访问时，代理仅补全 <code>chat_template_kwargs</code>（需 <code>--jinja</code>）。Qwen3.6 仅 <code>enable_thinking</code> / <code>preserve_thinking</code>；Qwen3.8 另可设 <code>reasoning_effort</code>。</span>
+        </span>
+      </h2>
+      <div class="row">
+        <div class="col">
+          <label class="checkbox-row">
+            <input type="checkbox" id="thinking-enabled" checked onchange="onPolicyFieldChanged()">
+            <span class="label-text">启用 Thinking（思考模式）</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="Thinking 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">对应 <code>enable_thinking</code>。Qwen3.6 无 effort 档位；采样温度等由 llama 启动 Profile 决定，不在此修改。</span>
+            </span>
+          </label>
+        </div>
+        <div class="col" id="reasoning-effort-block">
+          <label for="reasoning-effort-select" class="label-with-help">
+            <span class="label-text">Thinking 质量 (reasoning_effort)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="reasoning_effort 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip" id="reasoning-effort-hint">仅 Qwen3.8：low / medium / xhigh。客户端未传时由代理按此处默认值注入。</span>
+            </span>
+          </label>
+          <select id="reasoning-effort-select" onchange="onPolicyFieldChanged()">
+            <option value="medium" selected>medium</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label class="checkbox-row">
+            <input type="checkbox" id="preserve-thinking" onchange="onPolicyFieldChanged()">
+            <span class="label-text">保留历史推理 (preserve_thinking)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="preserve_thinking 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">对应 <code>preserve_thinking</code>。多轮对话时是否在上下文中保留先前的思考/推理块（按模型模板规则）。</span>
+            </span>
+          </label>
+        </div>
+        <div class="col">
+          <div class="policy-save-row">
+            <button type="button" class="btn btn-refresh btn-save-policy" id="btn-save-policy" onclick="saveChatPolicy()" style="padding:8px 16px;">保存策略</button>
+            <span id="policy-save-status" class="policy-save-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>4. 启动 / 停止</h2>
+      <div class="btn-group">
+        <button class="btn btn-start" id="btn-start" onclick="onStart()">▶ 启动</button>
+        <button class="btn btn-stop" id="btn-stop" onclick="onStop()" disabled>■ 停止</button>
+        <button class="btn btn-refresh" onclick="refreshStatus()">⟳ 刷新状态</button>
+      </div>
+
+      <div class="status" id="status-bar">
+        <span class="status-dot"></span>
+        <span class="status-msg" id="status-text">未运行</span>
+      </div>
+
+      <div class="api-url-display" id="api-url" style="display:none;"></div>
+    </div>
+
+    <!-- Logs -->
+    <div class="card">
+      <h2>5. 实时日志</h2>
+      <div class="log-tabs">
+        <button type="button" class="log-tab active" data-tab="server" onclick="switchLogTab('server')">llama-server</button>
+        <button type="button" class="log-tab" data-tab="proxy" onclick="switchLogTab('proxy')">代理请求参数</button>
+      </div>
+      <div class="log-toolbar">
+        <label class="log-toggle" title="每 2 秒刷新当前 Tab 日志">
+          <span>自动刷新</span>
+          <input type="checkbox" id="log-auto-refresh" onchange="onLogAutoRefreshChange()">
+          <span class="log-toggle-track" aria-hidden="true"></span>
+        </label>
+        <button type="button" class="btn btn-refresh" onclick="loadLogs()" style="padding:6px 14px;font-size:0.8rem;">⟳ 手动刷新</button>
+        <button type="button" class="btn btn-refresh" onclick="clearLogs()" style="padding:6px 14px;font-size:0.8rem;">清空显示</button>
+      </div>
+      <div class="log-box-header">
+        <button type="button" class="btn btn-refresh" onclick="loadLogs()" style="padding:4px 12px;font-size:0.75rem;">⟳ 手动刷新</button>
+      </div>
+      <div class="log-box" id="log-box">
+        <div class="line-ok">等待启动...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading overlay -->
+  <div class="loading-overlay" id="loading-overlay">
+    <div class="loading-box">
+      <div class="spinner" style="width:30px;height:30px;border-width:3px;"></div>
+      <p style="margin-top:12px;color:#aaa;" id="loading-text">处理中...</p>
+    </div>
+  </div>
+
+  <script>
+    // ── State ──
+    let profiles = {};
+    let selectedProfile = null;
+    let selectedGguf = null;
+    let selectedMmproj = null;
+    let logAutoRefresh = null;
+    let statusAutoRefresh = null;
+    let activeLogTab = 'server';
+    let launchConfigLocked = false;
+    /** Last persisted policy matching the form; cleared only when user edits fields. */
+    let savedPolicySnapshot = null;
+
+    const LAUNCH_FORM_FIELD_IDS = [
+      'profile-select', 'gguf-select', 'port-input', 'ctx-select', 'ctx-custom',
+      'ctk-input', 'ctv-input', 'batch-input', 'ubatch-input', 'bind-input',
+      'api-key-input', 'ngl-input', 'enable-mmproj', 'mmproj-select',
+    ];
+
+    // ── CTX dropdown helpers ──
+    const CTX_PRESETS = [
+      '4096', '8192', '12288', '16384', '32768', '65536',
+      '98304', '131072', '163840', '196608', '262144',
+    ];
+
+    function setCtxValue(num) {
+      const n = parseInt(num, 10) || 131072;
+      const sel = document.getElementById('ctx-select');
+      const custom = document.getElementById('ctx-custom');
+      const key = String(n);
+      if (CTX_PRESETS.includes(key)) {
+        sel.value = key;
+        custom.style.display = 'none';
+      } else {
+        sel.value = 'custom';
+        custom.value = n;
+        custom.style.display = 'block';
+      }
+    }
+
+    function getCtxValue() {
+      const sel = document.getElementById('ctx-select');
+      if (sel.value === 'custom') {
+        return parseInt(document.getElementById('ctx-custom').value, 10) || 131072;
+      }
+      return parseInt(sel.value, 10) || 131072;
+    }
+
+    function onCtxSelectChange() {
+      const sel = document.getElementById('ctx-select');
+      const custom = document.getElementById('ctx-custom');
+      if (sel.value === 'custom') {
+        custom.style.display = 'block';
+        custom.focus();
+      } else {
+        custom.style.display = 'none';
+      }
+    }
+
+    function setSelectValue(id, value, fallback) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const v = value != null ? String(value) : String(fallback);
+      const opts = Array.from(el.options).map(o => o.value);
+      if (opts.includes(v)) {
+        el.value = v;
+        return;
+      }
+      if (el.tagName === 'SELECT' && (id === 'ctk-input' || id === 'ctv-input')) {
+        const opt = document.createElement('option');
+        opt.value = v;
+        opt.textContent = v + '（来自预设）';
+        el.appendChild(opt);
+        el.value = v;
+        return;
+      }
+      el.value = String(fallback);
+    }
+
+    function escHtml(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderSystemInfo(data) {
+      const statusEl = document.getElementById('system-info-status');
+      const bodyEl = document.getElementById('system-info-body');
+      if (!statusEl || !bodyEl || !data) return;
+
+      const msgEl = statusEl.querySelector('.status-msg');
+      statusEl.classList.remove('running', 'error');
+      if (data.ok) {
+        statusEl.classList.add('running');
+        msgEl.textContent = '环境就绪：可尝试启动模型服务';
+      } else {
+        statusEl.classList.add('error');
+        msgEl.textContent = '环境未就绪：请先修复下列项后再启动';
+      }
+
+      const h = data.host || {};
+      const gpu = data.gpu || {};
+      const cuda = data.cuda || {};
+      const llama = data.llama || {};
+      const env = data.environment || {};
+
+      let gpuRows = '';
+      if (gpu.devices && gpu.devices.length) {
+        gpu.devices.forEach((d, i) => {
+          gpuRows += `<tr><td>GPU ${escHtml(d.index ?? i)}</td><td>${escHtml(d.name)} · 显存 ${escHtml(d.memory)} · 算力 ${escHtml(d.compute_capability)}</td></tr>`;
+        });
+      } else {
+        gpuRows = `<tr><td>显卡</td><td>${escHtml(gpu.raw_smi || '未检测到（请安装驱动并确认 nvidia-smi 在 PATH 中）')}</td></tr>`;
+      }
+
+      let checksHtml = '';
+      (llama.checks || []).forEach(c => {
+        const warn = c.id === 'ggml_cuda';
+        const badge = c.ok ? 'ok' : (warn ? 'warn' : 'bad');
+        const label = c.ok ? '正常' : (warn ? '建议' : '异常');
+        checksHtml += `<li><span class="check-badge ${badge}">${label}</span><div><span class="check-label">${escHtml(c.label)}</span><div class="check-detail">${escHtml(c.detail)}</div></div></li>`;
+      });
+
+      const issues = (data.issues || []).length
+        ? `<div class="sys-issues">待处理：${escHtml(data.issues.join('；'))}</div>`
+        : '';
+
+      bodyEl.innerHTML = `
+        <div class="sys-info-block">
+          <h3>硬件与系统</h3>
+          <table class="sys-info-table">
+            <tr><td>计算机名</td><td>${escHtml(h.hostname)}</td></tr>
+            <tr><td>操作系统</td><td>${escHtml(h.os_display)}</td></tr>
+            <tr><td>CPU</td><td>${escHtml(h.cpu)} · ${escHtml(h.cpu_topology_display || ('线程数 ' + h.cpu_logical))}</td></tr>
+            <tr><td>内存</td><td>${escHtml(h.memory_display)}</td></tr>
+            <tr><td>Python（面板）</td><td>${escHtml(h.python)}</td></tr>
+          </table>
+        </div>
+        <div class="sys-info-block">
+          <h3>NVIDIA 驱动与显卡</h3>
+          <table class="sys-info-table">
+            <tr><td>驱动版本</td><td>${escHtml(gpu.driver_version || '—')}</td></tr>
+            <tr><td>CUDA（驱动报告）</td><td>${gpu.cuda_driver_version ? 'CUDA ' + escHtml(gpu.cuda_driver_version) : '—'}</td></tr>
+            ${gpuRows}
+          </table>
+        </div>
+        <div class="sys-info-block">
+          <h3>CUDA Toolkit（可选，编译用）</h3>
+          <table class="sys-info-table">
+            <tr><td>nvcc</td><td>${cuda.nvcc_available ? '已安装' + (cuda.toolkit_version ? ' · release ' + escHtml(cuda.toolkit_version) : '') : '未在 PATH 中找到（仅运行预编译 llama 可不装）'}</td></tr>
+            <tr><td>环境变量</td><td>${cuda.path_hints && cuda.path_hints.length ? escHtml(cuda.path_hints.join('；')) : '—'}</td></tr>
+          </table>
+        </div>
+        <div class="sys-info-block">
+          <h3>llama.cpp 与运行库</h3>
+          <table class="sys-info-table">
+            <tr><td>工作根目录</td><td><code>${escHtml(env.local_llm_root)}</code>${env.local_llm_root_env ? ' · LOCAL_LLM_ROOT=' + escHtml(env.local_llm_root_env) : ''}</td></tr>
+            <tr><td>llama 目录</td><td><code>${escHtml(llama.bin_path || '—')}</code></td></tr>
+            <tr><td>程序版本</td><td>${escHtml(llama.version || '—')}</td></tr>
+            <tr><td>HF 缓存</td><td>${env.hf_home ? '<code>' + escHtml(env.hf_home) + '</code>' : '—'}</td></tr>
+          </table>
+          <ul class="check-list">${checksHtml}</ul>
+          ${issues}
+        </div>`;
+    }
+
+    async function loadSystemInfo() {
+      const statusEl = document.getElementById('system-info-status');
+      const bodyEl = document.getElementById('system-info-body');
+      if (statusEl) {
+        statusEl.classList.remove('running', 'error');
+        const msgEl = statusEl.querySelector('.status-msg');
+        if (msgEl) msgEl.textContent = '正在检测…';
+      }
+      if (bodyEl) bodyEl.classList.add('sys-info-placeholder');
+      try {
+        const res = await fetch('/api/system-info');
+        if (!res.ok) {
+          const t = await res.text();
+          throw new Error(t.slice(0, 120) || res.statusText);
+        }
+        const data = await res.json();
+        if (bodyEl) bodyEl.classList.remove('sys-info-placeholder');
+        renderSystemInfo(data);
+      } catch (e) {
+        if (statusEl) {
+          statusEl.classList.add('error');
+          const msgEl = statusEl.querySelector('.status-msg');
+          if (msgEl) msgEl.textContent = '检测失败';
+        }
+        if (bodyEl) {
+          bodyEl.classList.remove('sys-info-placeholder');
+          bodyEl.textContent = '加载环境信息失败: ' + e.message;
+        }
+      }
+    }
+
+    function initSystemInfoCollapse() {
+      const card = document.getElementById('card-system-info');
+      const btn = document.getElementById('btn-toggle-system-info');
+      if (!card || !btn) return;
+      btn.addEventListener('click', () => {
+        const collapsed = card.classList.toggle('collapsed');
+        btn.setAttribute('aria-expanded', String(!collapsed));
+        btn.textContent = collapsed ? '展开' : '收起';
+      });
+    }
+
+    function initFieldHelp() {
+      document.querySelectorAll('.help-wrap').forEach(wrap => {
+        const btn = wrap.querySelector('.help-btn');
+        if (!btn) return;
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const wasOpen = wrap.classList.contains('open');
+          document.querySelectorAll('.help-wrap.open').forEach(w => {
+            w.classList.remove('open');
+            const b = w.querySelector('.help-btn');
+            if (b) b.setAttribute('aria-expanded', 'false');
+          });
+          if (!wasOpen) {
+            wrap.classList.add('open');
+            btn.setAttribute('aria-expanded', 'true');
+          }
+        });
+        wrap.addEventListener('mouseenter', () => wrap.classList.add('hover-open'));
+        wrap.addEventListener('mouseleave', () => wrap.classList.remove('hover-open'));
+      });
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('.help-btn') || e.target.closest('.help-popover')) return;
+        if (!e.target.closest('.help-wrap')) {
+          document.querySelectorAll('.help-wrap.open').forEach(w => {
+            w.classList.remove('open');
+            const b = w.querySelector('.help-btn');
+            if (b) b.setAttribute('aria-expanded', 'false');
+          });
+        }
+      });
+    }
+
+    // ── Init ──
+    (async function init() {
+      initSystemInfoCollapse();
+      initFieldHelp();
+      loadSystemInfo();
+      showLoading('加载 Profiles...');
+      try {
+        const res = await fetch('/api/profiles');
+        if (!res.ok) throw new Error(await res.text());
+        profiles = await res.json();
+        populateProfileSelect(profiles);
+      } catch (e) {
+        alert('加载 Profiles 失败: ' + e.message);
+      }
+      try {
+        await loadChatPolicy();
+      } catch (e) {
+        console.warn('加载对话策略失败:', e);
+      }
+      hideLoading();
+      refreshStatus();
+      startStatusAutoRefresh();
+    })();
+
+    // ── Profile dropdown ──
+    function populateProfileSelect(list) {
+      const sel = document.getElementById('profile-select');
+      sel.innerHTML = '<option value="">-- 选择 Profile --</option>';
+      list.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.name;
+        opt.textContent = p.display || p.name;
+        sel.appendChild(opt);
+      });
+    }
+
+    async function onProfileChanged() {
+      const sel = document.getElementById('profile-select');
+      const name = sel.value;
+      selectedProfile = name;
+      selectedGguf = null;
+
+      // Reset GGUF dropdown
+      document.getElementById('gguf-select').innerHTML = '<option value="">-- 加载 Profile 后显示 --</option>';
+      document.getElementById('gguf-select').disabled = true;
+
+      if (!name) {
+        // Reset form to defaults
+        document.getElementById('port-input').value = 18791;
+        setCtxValue(131072);
+        setSelectValue('ctk-input', 'q8_0', 'q8_0');
+        setSelectValue('ctv-input', 'q4_0', 'q4_0');
+        document.getElementById('batch-input').value = 2048;
+        document.getElementById('ubatch-input').value = 512;
+        setSelectValue('bind-input', '0.0.0.0', '0.0.0.0');
+        document.getElementById('api-key-input').value = 'sk-local-qwen38-18791';
+        document.getElementById('ngl-input').value = 'all';
+        document.getElementById('vision-block').style.display = 'none';
+        document.getElementById('enable-mmproj').checked = false;
+        hideLoading();
+        return;
+      }
+
+      showLoading('加载 Profile...');
+      try {
+        const res = await fetch(`/api/profiles/${encodeURIComponent(name)}`);
+        const data = await res.json();
+
+        // Update profiles array with full profile data
+        const idx = profiles.findIndex(p => p.name === name);
+        if (idx >= 0) {
+          profiles[idx].profile = data.profile;
+        }
+
+        // Load defaults into form
+        const d = data.profile.defaults;
+        document.getElementById('port-input').value = d.port || 18791;
+        setCtxValue(d.ctx || 131072);
+        setSelectValue('ctk-input', d.cache_type_k, 'q4_0');
+        setSelectValue('ctv-input', d.cache_type_v, 'q4_0');
+        document.getElementById('batch-input').value = d.batch_size || 2048;
+        document.getElementById('ubatch-input').value = d.ubatch_size || 512;
+        setSelectValue('bind-input', d.bind, '0.0.0.0');
+        document.getElementById('api-key-input').value = d.api_key || 'sk-local-qwen38-18791';
+        document.getElementById('ngl-input').value = d.n_gpu_layers != null ? String(d.n_gpu_layers) : 'all';
+
+        document.getElementById('enable-mmproj').checked = !!d.enable_mmproj;
+
+        const mmprojList = data.mmprojs || [];
+        const visionBlock = document.getElementById('vision-block');
+        const mmprojSel = document.getElementById('mmproj-select');
+        if (mmprojList.length > 0) {
+          visionBlock.style.display = 'block';
+          mmprojSel.innerHTML = '';
+          mmprojSel.disabled = false;
+          mmprojList.forEach(path => {
+            const opt = document.createElement('option');
+            opt.value = path;
+            opt.textContent = path.split('\\').pop().split('/').pop();
+            mmprojSel.appendChild(opt);
+          });
+          selectedMmproj = mmprojList[0];
+          mmprojSel.value = selectedMmproj;
+        } else {
+          visionBlock.style.display = 'none';
+          mmprojSel.innerHTML = '<option value="">-- 未找到 mmproj --</option>';
+          mmprojSel.disabled = true;
+          selectedMmproj = null;
+          document.getElementById('enable-mmproj').checked = false;
+        }
+        onVisionToggle();
+
+        // Populate GGUF dropdown
+        const ggufList = data.ggufs || [];
+        const ggufSel = document.getElementById('gguf-select');
+        ggufSel.innerHTML = '';
+        ggufSel.disabled = false;
+        if (ggufList.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = '未找到 GGUF 文件';
+          ggufSel.appendChild(opt);
+        } else {
+          ggufList.forEach(gguf => {
+            const opt = document.createElement('option');
+            opt.value = gguf;
+            opt.textContent = gguf.split('\\').pop().split('/').pop();
+            if (selectedGguf === gguf) opt.selected = true;
+            ggufSel.appendChild(opt);
+          });
+          // Auto-select first
+          selectedGguf = ggufList[0];
+        }
+      } catch (e) {
+        console.error('加载 Profile 失败:', e);
+        alert('加载 Profile 失败: ' + e.message);
+      }
+      await loadChatPolicy();
+      hideLoading();
+    }
+
+    // ── GGUF selection ──
+    document.getElementById('gguf-select').addEventListener('change', function() {
+      selectedGguf = this.value || null;
+    });
+
+    document.getElementById('mmproj-select').addEventListener('change', function() {
+      selectedMmproj = this.value || null;
+    });
+
+    function onVisionToggle() {
+      const enabled = document.getElementById('enable-mmproj').checked;
+      const mmprojSel = document.getElementById('mmproj-select');
+      if (launchConfigLocked) {
+        mmprojSel.disabled = true;
+        return;
+      }
+      mmprojSel.disabled = !enabled || !selectedMmproj;
+    }
+
+    function setLaunchConfigLocked(locked) {
+      launchConfigLocked = locked;
+      LAUNCH_FORM_FIELD_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = locked;
+      });
+      if (!locked) {
+        onVisionToggle();
+        const ggufSel = document.getElementById('gguf-select');
+        if (ggufSel && !selectedProfile) {
+          ggufSel.disabled = true;
+        }
+      }
+      ['launch-locked-hint-profile', 'launch-locked-hint-params'].forEach(id => {
+        const hint = document.getElementById(id);
+        if (hint) hint.style.display = locked ? 'block' : 'none';
+      });
+      ['card-launch-profile', 'card-launch-params'].forEach(id => {
+        const card = document.getElementById(id);
+        if (card) card.classList.toggle('form-locked', locked);
+      });
+    }
+
+    function policySupportsReasoningEffort() {
+      const block = document.getElementById('reasoning-effort-block');
+      return block && block.style.display !== 'none';
+    }
+
+    function getPolicyFormState() {
+      const state = {
+        thinking_enabled: document.getElementById('thinking-enabled').checked,
+        preserve_thinking: document.getElementById('preserve-thinking').checked,
+      };
+      if (policySupportsReasoningEffort()) {
+        state.reasoning_effort = document.getElementById('reasoning-effort-select').value;
+      }
+      return state;
+    }
+
+    function snapshotFromServerPolicy(policy) {
+      const state = {
+        thinking_enabled: !!policy.thinking_enabled,
+        preserve_thinking: !!policy.preserve_thinking,
+      };
+      if (policy.supports_reasoning_effort && policy.reasoning_effort) {
+        state.reasoning_effort = policy.reasoning_effort;
+      }
+      return state;
+    }
+
+    function policyStatesEqual(a, b) {
+      if (!a || !b) return false;
+      if (a.thinking_enabled !== b.thinking_enabled) return false;
+      if (a.preserve_thinking !== b.preserve_thinking) return false;
+      const aEffort = a.reasoning_effort;
+      const bEffort = b.reasoning_effort;
+      if (aEffort != null || bEffort != null) {
+        return aEffort === bEffort;
+      }
+      return true;
+    }
+
+    function formatSavedPolicyMessage(snapshot) {
+      const onOff = v => (v ? 'true' : 'false');
+      const parts = [
+        'enable_thinking: ' + onOff(snapshot.thinking_enabled),
+        'preserve_thinking: ' + onOff(snapshot.preserve_thinking),
+      ];
+      if (snapshot.reasoning_effort != null && snapshot.reasoning_effort !== '') {
+        parts.push('reasoning_effort: ' + snapshot.reasoning_effort);
+      }
+      return '✓ 策略已保存，将作用于后续经代理的 API 请求 · ' + parts.join(' · ');
+    }
+
+    function showSavedPolicyBanner() {
+      const el = document.getElementById('policy-save-status');
+      if (!el || !savedPolicySnapshot) return;
+      el.textContent = formatSavedPolicyMessage(savedPolicySnapshot);
+      el.className = 'policy-save-status ok';
+    }
+
+    function showPolicySaveError(message) {
+      const el = document.getElementById('policy-save-status');
+      if (!el) return;
+      el.textContent = message;
+      el.className = 'policy-save-status err';
+    }
+
+    function onPolicyFieldChanged() {
+      const el = document.getElementById('policy-save-status');
+      if (!el) return;
+      if (!savedPolicySnapshot) {
+        el.textContent = '';
+        el.className = 'policy-save-status';
+        return;
+      }
+      const current = getPolicyFormState();
+      if (policyStatesEqual(current, savedPolicySnapshot)) {
+        showSavedPolicyBanner();
+      } else {
+        el.textContent = '有未保存的修改，请点击「保存策略」';
+        el.className = 'policy-save-status dirty';
+      }
+    }
+
+    async function loadChatPolicy() {
+      const q = selectedProfile ? `?profile=${encodeURIComponent(selectedProfile)}` : '';
+      const res = await fetch('/api/chat-policy' + q);
+      const policy = await res.json();
+      const supportsEffort = !!policy.supports_reasoning_effort;
+      const block = document.getElementById('reasoning-effort-block');
+      block.style.display = supportsEffort ? '' : 'none';
+      if (supportsEffort) {
+        const options = policy.reasoning_effort_options || ['low', 'medium', 'xhigh'];
+        populateReasoningEffortSelect(options, policy.reasoning_effort || 'medium');
+      }
+      document.getElementById('thinking-enabled').checked = !!policy.thinking_enabled;
+      document.getElementById('preserve-thinking').checked = !!policy.preserve_thinking;
+      savedPolicySnapshot = snapshotFromServerPolicy(policy);
+      showSavedPolicyBanner();
+    }
+
+    function populateReasoningEffortSelect(options, selected) {
+      const labels = {
+        low: 'low（更快）',
+        medium: 'medium',
+        high: 'high',
+        xhigh: 'xhigh（Qwen3.8）',
+      };
+      const sel = document.getElementById('reasoning-effort-select');
+      sel.innerHTML = '';
+      options.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v;
+        opt.textContent = labels[v] || v;
+        sel.appendChild(opt);
+      });
+      const fallback = options.includes('medium') ? 'medium' : options[0];
+      setSelectValue('reasoning-effort-select', selected, fallback);
+    }
+
+    async function saveChatPolicy() {
+      const btn = document.getElementById('btn-save-policy');
+      btn.disabled = true;
+      const statusEl = document.getElementById('policy-save-status');
+      statusEl.textContent = '正在保存…';
+      statusEl.className = 'policy-save-status';
+      const body = {
+        thinking_enabled: document.getElementById('thinking-enabled').checked,
+        preserve_thinking: document.getElementById('preserve-thinking').checked,
+      };
+      if (document.getElementById('reasoning-effort-block').style.display !== 'none') {
+        body.reasoning_effort = document.getElementById('reasoning-effort-select').value;
+      }
+      if (selectedProfile) {
+        body.profile_name = selectedProfile;
+      }
+      let res;
+      try {
+        res = await fetch('/api/chat-policy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      } catch (e) {
+        btn.disabled = false;
+        showPolicySaveError('保存失败：' + e.message);
+        return;
+      }
+      btn.disabled = false;
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const msg = data.detail || res.statusText;
+        showPolicySaveError('保存失败：' + msg);
+        return;
+      }
+      await res.json().catch(() => ({}));
+      savedPolicySnapshot = getPolicyFormState();
+      showSavedPolicyBanner();
+      btn.classList.add('btn-saved');
+      const prev = btn.textContent;
+      btn.textContent = '已保存';
+      setTimeout(() => {
+        btn.classList.remove('btn-saved');
+        btn.textContent = prev;
+      }, 2500);
+    }
+
+    // ── Start ──
+    async function onStart() {
+      if (!selectedProfile) { alert('请选择 Profile'); return; }
+      if (!selectedGguf) { alert('请选择 GGUF 模型文件'); return; }
+      if (document.getElementById('enable-mmproj').checked && !selectedMmproj) {
+        alert('已启用 Vision，请选择 mmproj 文件');
+        return;
+      }
+
+      const overrides = collectOverrides();
+
+      showLoading('正在启动 llama-server...');
+      try {
+        const res = await fetch('/api/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profile_name: selectedProfile,
+            gguf: selectedGguf,
+            overrides: overrides,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert('启动失败: ' + data.detail);
+          hideLoading();
+          return;
+        }
+        updateUIAfterStart(data);
+      } catch (e) {
+        alert('启动请求失败: ' + e.message);
+        hideLoading();
+      }
+    }
+
+    // ── Stop ──
+    async function onStop() {
+      if (!confirm('确定要停止 llama-server 吗？')) return;
+      showLoading('正在停止...');
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
+        const res = await fetch('/api/stop', { method: 'POST', signal: controller.signal });
+        clearTimeout(timer);
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (_) { /* empty body */ }
+        if (!res.ok) {
+          const msg = typeof data.detail === 'string' ? data.detail : (data.detail || res.statusText);
+          alert('停止失败: ' + msg);
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') {
+          alert('停止请求超时。若进程仍在运行，请在任务管理器中结束 llama-server.exe');
+        } else {
+          alert('停止请求失败: ' + e.message);
+        }
+      } finally {
+        hideLoading();
+        updateUIAfterStop();
+        refreshStatus();
+      }
+    }
+
+    // ── Collect user overrides from form ──
+    function collectOverrides() {
+      const enableMmproj = document.getElementById('enable-mmproj').checked;
+      const ov = {
+        port: parseInt(document.getElementById('port-input').value) || 18791,
+        ctx: getCtxValue(),
+        cache_type_k: document.getElementById('ctk-input').value || 'q4_0',
+        cache_type_v: document.getElementById('ctv-input').value || 'q4_0',
+        batch_size: parseInt(document.getElementById('batch-input').value) || 2048,
+        ubatch_size: parseInt(document.getElementById('ubatch-input').value) || 512,
+        bind: document.getElementById('bind-input').value || '0.0.0.0',
+        api_key: document.getElementById('api-key-input').value || '',
+        n_gpu_layers: (document.getElementById('ngl-input').value || 'all').trim() || 'all',
+        enable_mmproj: enableMmproj,
+      };
+      if (enableMmproj && selectedMmproj) {
+        ov.mmproj = selectedMmproj;
+      }
+      return ov;
+    }
+
+    // ── UI updates ──
+    function updateUIAfterStart(data) {
+      hideLoading();
+      document.getElementById('btn-start').disabled = true;
+      document.getElementById('btn-stop').disabled = false;
+
+      const port = data.port || document.getElementById('port-input').value;
+      const statusBar = document.getElementById('status-bar');
+      statusBar.className = 'status running';
+      document.getElementById('status-text').textContent = `运行中 (PID: ${data.pid})`;
+
+      const apiUrl = document.getElementById('api-url');
+      apiUrl.style.display = 'block';
+      apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
+
+      loadLogs();
+      startLogAutoRefresh();
+      setLaunchConfigLocked(true);
+    }
+
+    function updateUIAfterStop() {
+      setLaunchConfigLocked(false);
+      document.getElementById('btn-start').disabled = false;
+      document.getElementById('btn-stop').disabled = true;
+      const statusBar = document.getElementById('status-bar');
+      statusBar.className = 'status';
+      document.getElementById('status-text').textContent = '已停止';
+      document.getElementById('api-url').style.display = 'none';
+
+      stopLogAutoRefresh();
+    }
+
+    // ── Status ──
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        const statusBar = document.getElementById('status-bar');
+        const port = data.port || document.getElementById('port-input').value;
+
+        if (data.running) {
+          statusBar.className = 'status running';
+          let msg = `运行中 (PID: ${data.pid})`;
+          if (data.healthy) msg += ' ✓';
+          if (data.proxy_running) msg += ' · 代理已开';
+          document.getElementById('status-text').textContent = msg;
+
+          document.getElementById('btn-start').disabled = true;
+          document.getElementById('btn-stop').disabled = false;
+
+          const apiUrl = document.getElementById('api-url');
+          apiUrl.style.display = 'block';
+          apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
+          setLaunchConfigLocked(true);
+        } else {
+          statusBar.className = 'status';
+          document.getElementById('status-text').textContent = '未运行';
+          document.getElementById('api-url').style.display = 'none';
+          document.getElementById('btn-start').disabled = false;
+          document.getElementById('btn-stop').disabled = true;
+          setLaunchConfigLocked(false);
+          stopLogAutoRefresh();
+        }
+      } catch (e) {
+        console.error('状态查询失败:', e);
+      }
+    }
+
+    function startStatusAutoRefresh() {
+      if (statusAutoRefresh) clearInterval(statusAutoRefresh);
+      statusAutoRefresh = setInterval(refreshStatus, 5000);
+    }
+
+    // ── Logs ──
+    function stopLogAutoRefresh() {
+      if (logAutoRefresh) {
+        clearInterval(logAutoRefresh);
+        logAutoRefresh = null;
+      }
+    }
+
+    function startLogAutoRefresh() {
+      stopLogAutoRefresh();
+      const el = document.getElementById('log-auto-refresh');
+      if (el && el.checked) {
+        logAutoRefresh = setInterval(loadLogs, 2000);
+      }
+    }
+
+    function onLogAutoRefreshChange() {
+      startLogAutoRefresh();
+    }
+
+    function switchLogTab(tab) {
+      activeLogTab = tab;
+      document.querySelectorAll('.log-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+      });
+      loadLogs();
+    }
+
+    async function loadLogs() {
+      try {
+        const isProxy = activeLogTab === 'proxy';
+        const url = isProxy ? '/api/proxy-logs?n=800' : '/api/logs?n=300';
+        const res = await fetch(url);
+        const data = await res.json();
+        const box = document.getElementById('log-box');
+        const lines = data.lines || [];
+        if (lines.length === 0) {
+          box.innerHTML = isProxy
+            ? '<div class="line-ok">暂无代理请求日志（需经 18791 发起 chat/completions）</div>'
+            : '<div class="line-ok">暂无 llama-server 日志</div>';
+          return;
+        }
+        if (isProxy) {
+          box.innerHTML = `<div class="line-ok">${escapeHtml(lines.join(''))}</div>`;
+        } else {
+          box.innerHTML = lines.map(line => {
+            let cls = 'line-ok';
+            const lower = line.toLowerCase();
+            if (lower.includes('error') || lower.includes('fail')) cls = 'line-err';
+            else if (lower.includes('cuda') && lower.includes('ok')) cls = 'line-info';
+            else if (lower.includes('ok') || lower.includes('loading') || lower.includes('listening')) cls = 'line-info';
+            return `<div class="${cls}">${escapeHtml(line)}</div>`;
+          }).join('');
+        }
+        box.scrollTop = box.scrollHeight;
+      } catch (e) {
+        console.error('加载日志失败:', e);
+      }
+    }
+
+    function clearLogs() {
+      const hint = activeLogTab === 'proxy'
+        ? '显示已清空（proxy-requests.log 文件未删除）'
+        : '显示已清空（llama-server.log 文件未删除）';
+      document.getElementById('log-box').innerHTML = `<div class="line-ok">${hint}</div>`;
+    }
+
+    // ── Helpers ──
+    function showLoading(text) {
+      document.getElementById('loading-text').textContent = text || '处理中...';
+      document.getElementById('loading-overlay').classList.add('active');
+    }
+    function hideLoading() {
+      document.getElementById('loading-overlay').classList.remove('active');
+    }
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    async function copyApiKey() {
+      const input = document.getElementById('api-key-input');
+      const key = (input.value || '').trim();
+      if (!key) {
+        alert('API Key 为空，请先填写或选择 Profile');
+        return;
+      }
+      const btn = document.getElementById('btn-copy-api-key');
+      const prevText = btn.textContent;
+      try {
+        await navigator.clipboard.writeText(key);
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = prevText; }, 1500);
+      } catch (e) {
+        input.type = 'text';
+        input.select();
+        input.setSelectionRange(0, key.length);
+        const ok = document.execCommand('copy');
+        input.type = 'password';
+        if (ok) {
+          btn.textContent = '已复制';
+          setTimeout(() => { btn.textContent = prevText; }, 1500);
+        } else {
+          alert('复制失败，请手动选择 API Key 字段复制');
+        }
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+{
+  "profiles": {
+    "qwen36-35B": {
+      "name": "Qwen3.6-35B-A3B",
+      "model_dir": "models\\Qwen3.6-35B",
+      "default_gguf_patterns": ["*Qwen3.6-35B-A3B-UD-*.gguf"],
+      "exclude_patterns": ["mmproj", "MTP"],
+      "defaults": {
+        "port": 18791,
+        "bind": "0.0.0.0",
+        "ctx": 131072,
+        "cache_type_k": "q8_0",
+        "cache_type_v": "q4_0",
+        "batch_size": 2048,
+        "ubatch_size": 512,
+        "api_key": "sk-local-qwen38-18791",
+        "llama_bin": "llama.cpp-bin",
+        "enable_mmproj": false,
+        "n_gpu_layers": "all"
+      },
+      "flags": {
+        "n_gpu_layers": "all",
+        "device": "CUDA0",
+        "kv_unified": true,
+        "cont_batching": true,
+        "flash_attn": true,
+        "jinja": true,
+        "reasoning": "auto",
+        "fit": "off",
+        "parallel": 1,
+        "timeout": 7200,
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0
+      }
+    },
+    "qwen38-27B": {
+      "name": "Qwen3.8-27B",
+      "model_dir": "models\\Qwen3.8-27B",
+      "default_gguf_patterns": ["*Q4_K_M*.gguf", "*Q4_K_XL*.gguf"],
+      "exclude_patterns": ["mmproj", "MTP"],
+      "vision": {
+        "mmproj_patterns": ["mmproj*.gguf"],
+        "prefer_mmproj_names": ["mmproj-BF16.gguf", "mmproj-F16.gguf"]
+      },
+      "defaults": {
+        "port": 18791,
+        "bind": "0.0.0.0",
+        "ctx": 131072,
+        "ctx_with_vision": 16384,
+        "cache_type_k": "q4_0",
+        "cache_type_v": "q4_0",
+        "batch_size": 2048,
+        "ubatch_size": 512,
+        "api_key": "sk-local-qwen38-18791",
+        "llama_bin": "llama.cpp-bin",
+        "enable_mmproj": false,
+        "n_gpu_layers": "all"
+      },
+      "flags": {
+        "n_gpu_layers": "all",
+        "device": "CUDA0",
+        "kv_unified": true,
+        "cont_batching": true,
+        "flash_attn": true,
+        "jinja": true,
+        "reasoning": "auto",
+        "fit": "off",
+        "parallel": 1,
+        "timeout": 7200,
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "image_min_tokens": 1024
+      }
+    }
+  }
+}
