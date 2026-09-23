@@ -248,7 +248,7 @@ def build_argv(
         n_gpu_layers = str(n_gpu_layers).strip()
 
     device = flags.get("device", "CUDA0")
-    parallel = flags.get("parallel", 1)
+    parallel = int(ov.get("parallel", defaults.get("parallel", flags.get("parallel", 1))))
     fit = flags.get("fit", "off")
     reasoning = flags.get("reasoning")
 

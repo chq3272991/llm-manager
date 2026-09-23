@@ -41,7 +41,7 @@ local-llm/                 # 工作根目录（_ROOT）
 
 **小结：**
 
-- **仅浏览/配置**：克隆仓库、`pip install`，并在 `llm-manager` 下 **复制** `profiles-example.json` → `profiles.json` 后，即可打开 http://127.0.0.1:8000。
+- **仅浏览/配置**：克隆仓库、`pip install`，并在 `llm-manager` 下 **复制** `profiles-example.json` → `profiles.json` 后，即可打开 http://127.0.0.1:8000（默认同时允许局域网访问，见 `LOCAL_LLM_UI_HOST`）。
 - **真正跑模型**：还须在本机准备好 **`llama.cpp-bin`** 和 **`models/.../*.gguf`**；这些目录 **不会** 由 `llm-manager` 自动下载或生成，需按 [docs/部署指引.md](docs/部署指引.md) 自行部署。
 
 ## 快速启动
@@ -91,7 +91,7 @@ cd llm-manager
 python -m server
 ```
 
-然后在浏览器打开 http://127.0.0.1:8000
+然后在浏览器打开 http://127.0.0.1:8000（局域网可用 `http://<本机IP>:8000`；仅本机时设 `$env:LOCAL_LLM_UI_HOST='127.0.0.1'`）
 
 ---
 

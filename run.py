@@ -28,7 +28,7 @@ def _port_in_use(host: str, port: int) -> bool:
 
 
 def main():
-    host = os.environ.get("LOCAL_LLM_UI_HOST", "127.0.0.1")
+    host = os.environ.get("LOCAL_LLM_UI_HOST", "0.0.0.0")
     port = int(os.environ.get("LOCAL_LLM_UI_PORT", "8000"))
 
     if _port_in_use(host, port):
@@ -39,7 +39,11 @@ def main():
         sys.exit(1)
 
     print("Starting local-llm Web Control Panel...")
-    print(f"   Open http://{host}:{port} in your browser")
+    print(f"   本机: http://127.0.0.1:{port}")
+    if host in ("0.0.0.0", ""):
+        print(f"   局域网: http://<本机IP>:{port}  （默认监听所有网卡）")
+    else:
+        print(f"   Open http://{host}:{port} in your browser")
     print("   Press Ctrl+C to stop")
     print()
     uvicorn.run("server:app", host=host, port=port, reload=False, log_level="info")

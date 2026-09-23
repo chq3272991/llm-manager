@@ -13,6 +13,7 @@ Endpoints:
   GET  /api/proxy-logs     – tail proxy merged-request log
   GET  /api/config         – current active config
   GET  /api/system-info    – host / GPU / CUDA / llama runtime checks
+  GET  /api/gpu-stats      – real-time GPU util & VRAM (nvidia-smi)
 """
 
 from __future__ import annotations
@@ -133,6 +134,12 @@ async def api_system_info():
     except OSError:
         pass
     return await asyncio.to_thread(system_info.collect, str(_ROOT), preferred)
+
+
+@app.get("/api/gpu-stats")
+async def api_gpu_stats():
+    """Real-time NVIDIA GPU utilization and memory usage."""
+    return await asyncio.to_thread(system_info.gpu_live_stats)
 
 
 @app.get("/api/profiles")

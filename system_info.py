@@ -322,6 +322,74 @@ def _nvidia_info() -> Dict[str, Any]:
     }
 
 
+def _parse_smi_number(raw: str) -> Optional[float]:
+    s = (raw or "").strip()
+    if not s or s.upper() in ("N/A", "[N/A]", "—"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def gpu_live_stats() -> Dict[str, Any]:
+    """Real-time GPU utilization and VRAM from nvidia-smi (lightweight poll)."""
+    ok, out = _run(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,name,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu",
+            "--format=csv,noheader,nounits",
+        ],
+        timeout=8,
+    )
+    if not ok or not out.strip():
+        return {
+            "ok": False,
+            "error": (out or "nvidia-smi 不可用").strip()[:200],
+            "devices": [],
+        }
+
+    devices: List[Dict[str, Any]] = []
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 7:
+            continue
+        idx, name = parts[0], parts[1]
+        gpu_util = _parse_smi_number(parts[2])
+        mem_util = _parse_smi_number(parts[3])
+        mem_used = _parse_smi_number(parts[4])
+        mem_total = _parse_smi_number(parts[5])
+        temp_c = _parse_smi_number(parts[6])
+
+        mem_used_pct: Optional[float] = None
+        if mem_used is not None and mem_total and mem_total > 0:
+            mem_used_pct = round(100.0 * mem_used / mem_total, 1)
+
+        devices.append(
+            {
+                "index": int(float(idx)) if _parse_smi_number(idx) is not None else idx,
+                "name": name,
+                "gpu_util_percent": gpu_util,
+                "memory_util_percent": mem_util,
+                "memory_used_mib": mem_used,
+                "memory_total_mib": mem_total,
+                "memory_used_percent": mem_used_pct,
+                "temperature_c": temp_c,
+                "memory_display": (
+                    f"{int(mem_used)} / {int(mem_total)} MiB"
+                    if mem_used is not None and mem_total is not None
+                    else "—"
+                ),
+            }
+        )
+
+    return {
+        "ok": bool(devices),
+        "error": None if devices else "未解析到 GPU 数据",
+        "devices": devices,
+    }
+
+
 def _cuda_toolkit_info() -> Dict[str, Any]:
     nvcc_ok, nvcc_out = _run(["nvcc", "--version"], timeout=10)
     toolkit = ""

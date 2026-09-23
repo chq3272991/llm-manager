@@ -467,6 +467,62 @@
       top: auto;
       bottom: calc(100% + 6px);
     }
+
+    .gpu-monitor-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      margin-bottom: 12px;
+    }
+    .gpu-monitor-updated {
+      font-size: 0.78rem;
+      color: var(--muted);
+      flex: 1;
+      min-width: 140px;
+    }
+    .gpu-device {
+      padding: 12px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .gpu-device:last-child { border-bottom: none; padding-bottom: 0; }
+    .gpu-device-title {
+      font-size: 0.88rem;
+      font-weight: 600;
+      margin-bottom: 10px;
+      color: #ddd;
+    }
+    .gpu-meter-block { margin-bottom: 8px; }
+    .gpu-meter-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .gpu-meter-label strong { color: var(--text); font-weight: 600; }
+    .gpu-meter {
+      height: 10px;
+      background: rgba(255,255,255,0.08);
+      border-radius: 5px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.06);
+    }
+    .gpu-meter-fill {
+      height: 100%;
+      border-radius: 4px;
+      transition: width 0.35s ease;
+      max-width: 100%;
+    }
+    .gpu-meter-fill.util { background: linear-gradient(90deg, #27ae60, var(--green)); }
+    .gpu-meter-fill.mem { background: linear-gradient(90deg, #5c6bc0, #7f8cfa); }
+    .gpu-meter-fill.mem-warn { background: linear-gradient(90deg, #d68910, var(--yellow)); }
+    .gpu-meter-fill.mem-crit { background: linear-gradient(90deg, #c0392b, var(--red)); }
+    .gpu-meta {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 6px;
+    }
   </style>
 </head>
 <body>
@@ -488,6 +544,26 @@
           <button type="button" class="btn btn-refresh" onclick="loadSystemInfo()">重新检测</button>
         </div>
         <div id="system-info-body" class="sys-info-placeholder">请稍候，首次检测会调用 nvidia-smi 与 llama-server --list-devices。</div>
+      </div>
+    </div>
+
+    <!-- GPU live monitor -->
+    <div class="card" id="card-gpu-monitor">
+      <div class="card-title-row">
+        <h2>GPU 实时监控</h2>
+        <button type="button" class="btn-collapse" id="btn-toggle-gpu-monitor" aria-expanded="true" aria-controls="gpu-monitor-collapsible">收起</button>
+      </div>
+      <div id="gpu-monitor-collapsible" class="card-collapsible">
+        <div class="gpu-monitor-toolbar">
+          <label class="log-toggle" title="每 2 秒调用 nvidia-smi 刷新">
+            <span>自动刷新</span>
+            <input type="checkbox" id="gpu-auto-refresh" checked onchange="onGpuAutoRefreshChange()">
+            <span class="log-toggle-track" aria-hidden="true"></span>
+          </label>
+          <button type="button" class="btn btn-refresh" onclick="loadGpuStats()" style="padding:8px 16px;font-size:0.85rem;">⟳ 立即刷新</button>
+          <span id="gpu-monitor-updated" class="gpu-monitor-updated">正在加载…</span>
+        </div>
+        <div id="gpu-monitor-body" class="sys-info-placeholder">通过 nvidia-smi 获取 GPU 利用率与显存占用。</div>
       </div>
     </div>
 
@@ -554,7 +630,7 @@
             <option value="32768">32768（32K）</option>
             <option value="65536">65536（64K）</option>
             <option value="98304">98304（96K）</option>
-            <option value="131072">131072（128K）</option>
+            <option value="131072" selected>131072（128K）</option>
             <option value="163840">163840（160K）</option>
             <option value="196608">196608（192K）</option>
             <option value="262144">262144（262K，Qwen3.8 原生上限）</option>
@@ -573,8 +649,8 @@
             </span>
           </label>
           <select id="ctk-input">
+            <option value="q8_0" selected>q8_0（默认，质量更好）</option>
             <option value="q4_0">q4_0（省显存）</option>
-            <option value="q8_0">q8_0（质量更好，K 维更占显存）</option>
             <option value="q4_1">q4_1</option>
             <option value="q8_1">q8_1</option>
             <option value="f16">f16（最大显存）</option>
@@ -657,6 +733,16 @@
             </span>
           </label>
           <input type="text" id="ngl-input" value="all" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="col">
+          <label for="parallel-input" class="label-with-help">
+            <span class="label-text">并发槽位 (--parallel)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="parallel 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip"><code>--parallel</code>：同时处理的独立会话数。单卡 24GB 建议 <strong>1</strong>，增大易 OOM 但可提高多用户并发。</span>
+            </span>
+          </label>
+          <input type="number" id="parallel-input" value="1" min="1" step="1">
         </div>
       </div>
       <div class="vision-block" id="vision-block" style="display:none;">
@@ -798,11 +884,14 @@
     let launchConfigLocked = false;
     /** Last persisted policy matching the form; cleared only when user edits fields. */
     let savedPolicySnapshot = null;
+    /** Track last rendered log lines to avoid re-rendering on each refresh. */
+    let lastLogLines = { server: null, proxy: null };
+    let gpuAutoRefresh = null;
 
     const LAUNCH_FORM_FIELD_IDS = [
       'profile-select', 'gguf-select', 'port-input', 'ctx-select', 'ctx-custom',
       'ctk-input', 'ctv-input', 'batch-input', 'ubatch-input', 'bind-input',
-      'api-key-input', 'ngl-input', 'enable-mmproj', 'mmproj-select',
+      'api-key-input', 'ngl-input', 'parallel-input', 'enable-mmproj', 'mmproj-select',
     ];
 
     // ── CTX dropdown helpers ──
@@ -996,6 +1085,90 @@
       });
     }
 
+    function initGpuMonitorCollapse() {
+      const card = document.getElementById('card-gpu-monitor');
+      const btn = document.getElementById('btn-toggle-gpu-monitor');
+      if (!card || !btn) return;
+      btn.addEventListener('click', () => {
+        const collapsed = card.classList.toggle('collapsed');
+        btn.setAttribute('aria-expanded', String(!collapsed));
+        btn.textContent = collapsed ? '展开' : '收起';
+      });
+    }
+
+    function memMeterClass(pct) {
+      if (pct == null) return 'mem';
+      if (pct >= 90) return 'mem mem-crit';
+      if (pct >= 75) return 'mem mem-warn';
+      return 'mem';
+    }
+
+    function renderGpuStats(data) {
+      const body = document.getElementById('gpu-monitor-body');
+      const updatedEl = document.getElementById('gpu-monitor-updated');
+      if (!body) return;
+      if (!data || !data.ok || !data.devices || !data.devices.length) {
+        body.classList.remove('sys-info-placeholder');
+        body.textContent = '无法获取 GPU 数据：' + (data && data.error ? data.error : '请确认已安装 NVIDIA 驱动且 nvidia-smi 在 PATH 中');
+        if (updatedEl) updatedEl.textContent = '';
+        return;
+      }
+      body.classList.remove('sys-info-placeholder');
+      const now = new Date();
+      if (updatedEl) {
+        updatedEl.textContent = '更新于 ' + now.toLocaleTimeString('zh-CN', { hour12: false });
+      }
+      body.innerHTML = data.devices.map(d => {
+        const gpuPct = d.gpu_util_percent != null ? Math.round(d.gpu_util_percent) : null;
+        const memPct = d.memory_used_percent != null ? d.memory_used_percent : null;
+        const gpuWidth = gpuPct != null ? Math.min(100, Math.max(0, gpuPct)) : 0;
+        const memWidth = memPct != null ? Math.min(100, Math.max(0, memPct)) : 0;
+        const gpuLabel = gpuPct != null ? gpuPct + '%' : '—';
+        const memLabel = memPct != null ? memPct + '%' : '—';
+        const temp = d.temperature_c != null ? Math.round(d.temperature_c) + ' °C' : '—';
+        const memUtil = d.memory_util_percent != null ? Math.round(d.memory_util_percent) + '%' : '—';
+        return `
+          <div class="gpu-device">
+            <div class="gpu-device-title">GPU ${escHtml(d.index)} · ${escHtml(d.name)}</div>
+            <div class="gpu-meter-block">
+              <div class="gpu-meter-label"><span>GPU 利用率</span><strong>${escHtml(gpuLabel)}</strong></div>
+              <div class="gpu-meter"><div class="gpu-meter-fill util" style="width:${gpuWidth}%"></div></div>
+            </div>
+            <div class="gpu-meter-block">
+              <div class="gpu-meter-label"><span>显存占用</span><strong>${escHtml(memLabel)} · ${escHtml(d.memory_display || '')}</strong></div>
+              <div class="gpu-meter"><div class="gpu-meter-fill ${memMeterClass(memPct)}" style="width:${memWidth}%"></div></div>
+            </div>
+            <div class="gpu-meta">显存带宽利用率 ${escHtml(memUtil)} · 温度 ${escHtml(temp)}</div>
+          </div>`;
+      }).join('');
+    }
+
+    async function loadGpuStats() {
+      try {
+        const res = await fetch('/api/gpu-stats');
+        const data = await res.json();
+        renderGpuStats(data);
+      } catch (e) {
+        const body = document.getElementById('gpu-monitor-body');
+        if (body) {
+          body.classList.remove('sys-info-placeholder');
+          body.textContent = '加载失败: ' + e.message;
+        }
+      }
+    }
+
+    function startGpuAutoRefresh() {
+      if (gpuAutoRefresh) clearInterval(gpuAutoRefresh);
+      const el = document.getElementById('gpu-auto-refresh');
+      if (el && el.checked) {
+        gpuAutoRefresh = setInterval(loadGpuStats, 2000);
+      }
+    }
+
+    function onGpuAutoRefreshChange() {
+      startGpuAutoRefresh();
+    }
+
     function initFieldHelp() {
       document.querySelectorAll('.help-wrap').forEach(wrap => {
         const btn = wrap.querySelector('.help-btn');
@@ -1033,8 +1206,11 @@
     // ── Init ──
     (async function init() {
       initSystemInfoCollapse();
+      initGpuMonitorCollapse();
       initFieldHelp();
       loadSystemInfo();
+      loadGpuStats();
+      startGpuAutoRefresh();
       showLoading('加载 Profiles...');
       try {
         const res = await fetch('/api/profiles');
@@ -1087,6 +1263,8 @@
         setSelectValue('bind-input', '0.0.0.0', '0.0.0.0');
         document.getElementById('api-key-input').value = 'sk-local-qwen38-18791';
         document.getElementById('ngl-input').value = 'all';
+        document.getElementById('parallel-input').value = 1;
+        setCtxValue(131072);
         document.getElementById('vision-block').style.display = 'none';
         document.getElementById('enable-mmproj').checked = false;
         hideLoading();
@@ -1108,13 +1286,16 @@
         const d = data.profile.defaults;
         document.getElementById('port-input').value = d.port || 18791;
         setCtxValue(d.ctx || 131072);
-        setSelectValue('ctk-input', d.cache_type_k, 'q4_0');
+        setSelectValue('ctk-input', d.cache_type_k, 'q8_0');
         setSelectValue('ctv-input', d.cache_type_v, 'q4_0');
         document.getElementById('batch-input').value = d.batch_size || 2048;
         document.getElementById('ubatch-input').value = d.ubatch_size || 512;
         setSelectValue('bind-input', d.bind, '0.0.0.0');
         document.getElementById('api-key-input').value = d.api_key || 'sk-local-qwen38-18791';
         document.getElementById('ngl-input').value = d.n_gpu_layers != null ? String(d.n_gpu_layers) : 'all';
+        const flags = data.profile.flags || {};
+        document.getElementById('parallel-input').value =
+          d.parallel != null ? d.parallel : (flags.parallel != null ? flags.parallel : 1);
 
         document.getElementById('enable-mmproj').checked = !!d.enable_mmproj;
 
@@ -1449,7 +1630,8 @@
       const ov = {
         port: parseInt(document.getElementById('port-input').value) || 18791,
         ctx: getCtxValue(),
-        cache_type_k: document.getElementById('ctk-input').value || 'q4_0',
+        cache_type_k: document.getElementById('ctk-input').value || 'q8_0',
+        parallel: parseInt(document.getElementById('parallel-input').value, 10) || 1,
         cache_type_v: document.getElementById('ctv-input').value || 'q4_0',
         batch_size: parseInt(document.getElementById('batch-input').value) || 2048,
         ubatch_size: parseInt(document.getElementById('ubatch-input').value) || 512,
@@ -1517,6 +1699,47 @@
           const apiUrl = document.getElementById('api-url');
           apiUrl.style.display = 'block';
           apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
+
+          // Restore config from /api/config so the form reflects the running state
+          try {
+            const configRes = await fetch('/api/config');
+            const config = await configRes.json();
+            if (config.profile_key) {
+              document.getElementById('profile-select').value = config.profile_key;
+              selectedProfile = config.profile_key;
+
+              // Load profile defaults directly (without showLoading/hideLoading to avoid flicker)
+              const res = await fetch(`/api/profiles/${encodeURIComponent(config.profile_key)}`);
+              const profileData = await res.json();
+              const d = profileData.profile.defaults;
+              document.getElementById('port-input').value = d.port || 18791;
+              setCtxValue(d.ctx || 131072);
+              setSelectValue('ctk-input', d.cache_type_k, 'q8_0');
+              setSelectValue('ctv-input', d.cache_type_v, 'q4_0');
+              document.getElementById('batch-input').value = d.batch_size || 2048;
+              document.getElementById('ubatch-input').value = d.ubatch_size || 512;
+              setSelectValue('bind-input', d.bind, '0.0.0.0');
+              document.getElementById('api-key-input').value = d.api_key || 'sk-local-qwen38-18791';
+              document.getElementById('ngl-input').value = d.n_gpu_layers != null ? String(d.n_gpu_layers) : 'all';
+              const flags = profileData.profile.flags || {};
+              document.getElementById('parallel-input').value =
+                d.parallel != null ? d.parallel : (flags.parallel != null ? flags.parallel : 1);
+
+              // Override with actual running values
+              document.getElementById('port-input').value = config.port || port;
+              if (config.proxy_bind) {
+                document.getElementById('bind-input').value = config.proxy_bind;
+              }
+
+              // Load chat policy for this profile
+              await loadChatPolicy().catch(() => {});
+            } else {
+              document.getElementById('port-input').value = port;
+            }
+          } catch (e) {
+            console.error('恢复配置失败:', e);
+            document.getElementById('port-input').value = port;
+          }
           setLaunchConfigLocked(true);
         } else {
           statusBar.className = 'status';
@@ -1573,28 +1796,47 @@
         const data = await res.json();
         const box = document.getElementById('log-box');
         const lines = data.lines || [];
+
         if (lines.length === 0) {
           box.innerHTML = isProxy
             ? '<div class="line-ok">暂无代理请求日志（需经 18791 发起 chat/completions）</div>'
             : '<div class="line-ok">暂无 llama-server 日志</div>';
+          lastLogLines[activeLogTab] = null;
           return;
         }
-        if (isProxy) {
-          box.innerHTML = `<div class="line-ok">${escapeHtml(lines.join(''))}</div>`;
+
+        const prevLines = lastLogLines[activeLogTab];
+        if (!prevLines || prevLines.length === 0) {
+          // First load: render all lines
+          box.innerHTML = lines.map(line => _createLogLine(line)).join('');
         } else {
-          box.innerHTML = lines.map(line => {
-            let cls = 'line-ok';
-            const lower = line.toLowerCase();
-            if (lower.includes('error') || lower.includes('fail')) cls = 'line-err';
-            else if (lower.includes('cuda') && lower.includes('ok')) cls = 'line-info';
-            else if (lower.includes('ok') || lower.includes('loading') || lower.includes('listening')) cls = 'line-info';
-            return `<div class="${cls}">${escapeHtml(line)}</div>`;
-          }).join('');
+          // Subsequent loads: only append new lines (log file grows from bottom)
+          const newLines = lines.slice(prevLines.length);
+          for (let i = 0; i < newLines.length; i++) {
+            const lineDiv = document.createElement('div');
+            lineDiv.className = _getLogClass(newLines[i]);
+            lineDiv.textContent = newLines[i];
+            box.appendChild(lineDiv);
+          }
         }
+        lastLogLines[activeLogTab] = lines;
         box.scrollTop = box.scrollHeight;
       } catch (e) {
         console.error('加载日志失败:', e);
       }
+    }
+
+    function _getLogClass(line) {
+      let cls = 'line-ok';
+      const lower = line.toLowerCase();
+      if (lower.includes('error') || lower.includes('fail')) cls = 'line-err';
+      else if (lower.includes('cuda') && lower.includes('ok')) cls = 'line-info';
+      else if (lower.includes('ok') || lower.includes('loading') || lower.includes('listening')) cls = 'line-info';
+      return cls;
+    }
+
+    function _createLogLine(line) {
+      return `<div class="${_getLogClass(line)}">${escapeHtml(line)}</div>`;
     }
 
     function clearLogs() {
@@ -1602,6 +1844,7 @@
         ? '显示已清空（proxy-requests.log 文件未删除）'
         : '显示已清空（llama-server.log 文件未删除）';
       document.getElementById('log-box').innerHTML = `<div class="line-ok">${hint}</div>`;
+      lastLogLines[activeLogTab] = null;
     }
 
     // ── Helpers ──
