@@ -1708,24 +1708,8 @@
               document.getElementById('profile-select').value = config.profile_key;
               selectedProfile = config.profile_key;
 
-              // Load profile defaults directly (without showLoading/hideLoading to avoid flicker)
-              const res = await fetch(`/api/profiles/${encodeURIComponent(config.profile_key)}`);
-              const profileData = await res.json();
-              const d = profileData.profile.defaults;
-              document.getElementById('port-input').value = d.port || 18791;
-              setCtxValue(d.ctx || 131072);
-              setSelectValue('ctk-input', d.cache_type_k, 'q8_0');
-              setSelectValue('ctv-input', d.cache_type_v, 'q4_0');
-              document.getElementById('batch-input').value = d.batch_size || 2048;
-              document.getElementById('ubatch-input').value = d.ubatch_size || 512;
-              setSelectValue('bind-input', d.bind, '0.0.0.0');
-              document.getElementById('api-key-input').value = d.api_key || 'sk-local-qwen38-18791';
-              document.getElementById('ngl-input').value = d.n_gpu_layers != null ? String(d.n_gpu_layers) : 'all';
-              const flags = profileData.profile.flags || {};
-              document.getElementById('parallel-input').value =
-                d.parallel != null ? d.parallel : (flags.parallel != null ? flags.parallel : 1);
-
-              // Override with actual running values
+              // Only update port and bind with actual running values.
+              // Do NOT overwrite user-edited form fields with profile defaults.
               document.getElementById('port-input').value = config.port || port;
               if (config.proxy_bind) {
                 document.getElementById('bind-input').value = config.proxy_bind;
