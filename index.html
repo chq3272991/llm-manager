@@ -143,6 +143,34 @@
       accent-color: var(--green);
     }
 
+    /* GPU 峰值记录表格 */
+    .gpu-peak-details summary {
+      list-style: none;
+      cursor: pointer;
+      user-select: none;
+    }
+    .gpu-peak-details summary:hover {
+      color: #fff;
+    }
+    .gpu-peak-details summary::-webkit-details-marker {
+      display: none;
+    }
+    .gpu-peak-table {
+      width: 100%;
+      font-size: 0.75rem;
+      border-collapse: collapse;
+    }
+    .gpu-peak-table th {
+      color: #888;
+      border-bottom: 1px solid #444;
+      padding: 4px 6px;
+      text-align: left;
+    }
+    .gpu-peak-table td {
+      padding: 4px 6px;
+      border-bottom: 1px solid #333;
+    }
+
     .status {
       display: flex;
       align-items: center;
@@ -265,6 +293,67 @@
       font-size: 0.85rem;
       color: #7f8cfa;
       word-break: break-all;
+    }
+
+    .launch-cmd-panel {
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: rgba(0,0,0,0.25);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .launch-cmd-panel h3 {
+      margin: 0 0 6px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .launch-cmd-hint {
+      margin: 0 0 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .launch-cmd-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .launch-cmd-toolbar .btn {
+      padding: 5px 12px;
+      font-size: 0.78rem;
+    }
+    .custom-params-textarea {
+      width: 100%;
+      min-height: 88px;
+      margin-top: 6px;
+      padding: 10px 12px;
+      box-sizing: border-box;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: #d8dcff;
+      resize: vertical;
+    }
+
+    .launch-cmd-pre {
+      margin: 0;
+      padding: 10px 12px;
+      max-height: 180px;
+      overflow: auto;
+      background: rgba(255,255,255,0.04);
+      border-radius: 4px;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: #c8d0ff;
+      white-space: pre-wrap;
+      word-break: break-all;
+      user-select: all;
     }
 
     .spinner {
@@ -530,10 +619,10 @@
     <h1>🖥️ local-llm Web 控制面板</h1>
 
     <!-- System / environment -->
-    <div class="card" id="card-system-info">
+    <div class="card collapsed" id="card-system-info">
       <div class="card-title-row">
         <h2>本机环境与依赖</h2>
-        <button type="button" class="btn-collapse" id="btn-toggle-system-info" aria-expanded="true" aria-controls="system-info-collapsible">收起</button>
+        <button type="button" class="btn-collapse" id="btn-toggle-system-info" aria-expanded="false" aria-controls="system-info-collapsible">展开</button>
       </div>
       <div id="system-info-collapsible" class="card-collapsible">
         <div class="sys-info-toolbar">
@@ -548,10 +637,10 @@
     </div>
 
     <!-- GPU live monitor -->
-    <div class="card" id="card-gpu-monitor">
+    <div class="card collapsed" id="card-gpu-monitor">
       <div class="card-title-row">
         <h2>GPU 实时监控</h2>
-        <button type="button" class="btn-collapse" id="btn-toggle-gpu-monitor" aria-expanded="true" aria-controls="gpu-monitor-collapsible">收起</button>
+        <button type="button" class="btn-collapse" id="btn-toggle-gpu-monitor" aria-expanded="false" aria-controls="gpu-monitor-collapsible">展开</button>
       </div>
       <div id="gpu-monitor-collapsible" class="card-collapsible">
         <div class="gpu-monitor-toolbar">
@@ -564,6 +653,15 @@
           <span id="gpu-monitor-updated" class="gpu-monitor-updated">正在加载…</span>
         </div>
         <div id="gpu-monitor-body" class="sys-info-placeholder">通过 nvidia-smi 获取 GPU 利用率与显存占用。</div>
+
+        <!-- 新增：显存峰值记录 -->
+        <div id="gpu-peak-section" style="margin-top: 16px; display: none;">
+          <h3 style="font-size: 0.9rem; color: #aaa; margin-bottom: 8px; font-weight: 600; display: flex; justify-content: space-between; align-items: center;">
+            <span>显存占用峰值记录（最近 10 次配置）</span>
+            <button type="button" onclick="clearGpuPeakHistory()" style="font-size: 0.75rem; padding: 2px 10px; background: #444; color: #ccc; border: 1px solid #555; border-radius: 3px; cursor: pointer;">清空</button>
+          </h3>
+          <div id="gpu-peak-table-container"></div>
+        </div>
       </div>
     </div>
 
@@ -634,6 +732,7 @@
             <option value="163840">163840（160K）</option>
             <option value="196608">196608（192K）</option>
             <option value="262144">262144（262K，Qwen3.8 原生上限）</option>
+            <option value="1048576">1048576（1M，Qwen4 原生上限）</option>
             <option value="custom">自定义…</option>
           </select>
           <input type="number" id="ctx-custom" value="131072" min="512" step="512" style="display:none;margin-top:8px;" aria-label="自定义上下文长度">
@@ -776,17 +875,17 @@
         <span class="label-text">3. 对话策略（API 代理注入）</span>
         <span class="help-wrap">
           <button type="button" class="help-btn" aria-label="对话策略说明" aria-expanded="false">?</button>
-          <span class="help-popover" role="tooltip">经对外 API 端口访问时，代理仅补全 <code>chat_template_kwargs</code>（需 <code>--jinja</code>）。Qwen3.6 仅 <code>enable_thinking</code> / <code>preserve_thinking</code>；Qwen3.8 另可设 <code>reasoning_effort</code>。</span>
+          <span class="help-popover" role="tooltip">经对外 API 端口访问时，代理补全 <code>chat_template_kwargs</code>（需 <code>--jinja</code>）及采样/输出上限（客户端未传时）。预设对齐 <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B" target="_blank" rel="noopener">Qwen4 模型卡</a> Thinking / Non-thinking 推荐。</span>
         </span>
       </h2>
       <div class="row">
         <div class="col">
           <label class="checkbox-row">
-            <input type="checkbox" id="thinking-enabled" checked onchange="onPolicyFieldChanged()">
+            <input type="checkbox" id="thinking-enabled" checked onchange="onThinkingToggleChanged()">
             <span class="label-text">启用 Thinking（思考模式）</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="Thinking 说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip">对应 <code>enable_thinking</code>。Qwen3.6 无 effort 档位；采样温度等由 llama 启动 Profile 决定，不在此修改。</span>
+              <span class="help-popover" role="tooltip">对应 <code>enable_thinking</code>。关闭时采样按 Non-thinking 预设注入（除非选「自定义」）。</span>
             </span>
           </label>
         </div>
@@ -805,8 +904,106 @@
       </div>
       <div class="row" style="margin-top:10px;">
         <div class="col">
+          <label for="sampling-mode-select" class="label-with-help">
+            <span class="label-text">采样预设 (Qwen4 推荐)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="采样预设说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">Thinking / Non-thinking 对应官方推荐温度与 penalty；「自定义」可改下方各字段。启动 llama 时也会同步 <code>--temp</code> 等默认值。</span>
+            </span>
+          </label>
+          <select id="sampling-mode-select" onchange="onSamplingModeChanged()">
+            <option value="thinking">Thinking 模式（temp=1.0, top_p=0.95, presence=0）</option>
+            <option value="non_thinking">Non-thinking 模式（temp=0.7, top_p=0.80, presence=1.5）</option>
+            <option value="custom">自定义</option>
+          </select>
+        </div>
+        <div class="col">
+          <label class="checkbox-row" style="margin-top:28px;">
+            <input type="checkbox" id="sampling-fields-locked" checked disabled title="选「自定义」后可编辑">
+            <span class="label-text" style="color:var(--muted);font-size:0.82rem;">使用预设时下方采样为只读</span>
+          </label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label for="temperature-input">temperature</label>
+          <input type="number" id="temperature-input" step="0.01" value="1.0" onchange="onPolicyFieldChanged()">
+        </div>
+        <div class="col">
+          <label for="top-p-input">top_p</label>
+          <input type="number" id="top-p-input" step="0.01" value="0.95" onchange="onPolicyFieldChanged()">
+        </div>
+        <div class="col">
+          <label for="top-k-input">top_k</label>
+          <input type="number" id="top-k-input" step="1" value="20" onchange="onPolicyFieldChanged()">
+        </div>
+        <div class="col">
+          <label for="min-p-input">min_p</label>
+          <input type="number" id="min-p-input" step="0.01" value="0" onchange="onPolicyFieldChanged()">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
+          <label for="presence-penalty-input">presence_penalty</label>
+          <input type="number" id="presence-penalty-input" step="0.1" value="0" onchange="onPolicyFieldChanged()">
+        </div>
+        <div class="col">
+          <label for="repetition-penalty-input">repetition_penalty</label>
+          <input type="number" id="repetition-penalty-input" step="0.01" value="1.0" onchange="onPolicyFieldChanged()">
+        </div>
+        <div class="col">
+          <label for="max-tokens-input" class="label-with-help">
+            <span class="label-text">max_tokens 默认</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="max_tokens 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">客户端未传 <code>max_tokens</code> 时代理注入。Qwen4 建议最终回答上限约 131072。</span>
+            </span>
+          </label>
+          <input type="number" id="max-tokens-input" step="1024" value="131072" onchange="onPolicyFieldChanged()">
+        </div>
+        <div class="col">
+          <label for="max-reasoning-tokens-input" class="label-with-help">
+            <span class="label-text">max_reasoning_tokens 默认</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="max_reasoning 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">Thinking 开启且客户端未传时注入。Qwen4 建议约 262144（需后端支持该字段）。</span>
+            </span>
+          </label>
+          <input type="number" id="max-reasoning-tokens-input" step="1024" value="262144" onchange="onPolicyFieldChanged()">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col" style="flex:1 1 100%;">
+          <label for="custom-params-input" class="label-with-help">
+            <span class="label-text">自定义参数（注入到 Chat Completions JSON）</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="自定义参数说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">每行或空格分隔，写法同 CLI：<code>--temperature=0.8</code>、<code>--top_p 0.9</code>、嵌套用点号 <code>--chat_template_kwargs.foo=bar</code>。结合下方优先级决定与 API / UI 表单的覆盖关系。</span>
+            </span>
+          </label>
+          <textarea id="custom-params-input" class="custom-params-textarea" placeholder="# 示例&#10;--temperature=1.0&#10;--chat_template_kwargs.extra_key=true" onchange="onPolicyFieldChanged()" oninput="onPolicyFieldChanged()"></textarea>
+        </div>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div class="col">
+          <label for="custom-params-priority" class="label-with-help">
+            <span class="label-text">自定义参数优先级</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="自定义参数优先级说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip"><strong>最高</strong>：覆盖 API 客户端与本页 UI 默认值。<strong>中间</strong>：低于 API 传参，高于本页 UI 表单（可覆盖 temperature 等 UI 注入）。<strong>最低</strong>：仅填补 API 与 UI 均未提供的字段。</span>
+            </span>
+          </label>
+          <select id="custom-params-priority" onchange="onPolicyFieldChanged()">
+            <option value="middle" selected>中间（API &gt; 自定义 &gt; UI 表单）</option>
+            <option value="highest">最高（自定义 &gt; API &gt; UI）</option>
+            <option value="lowest">最低（API &gt; UI &gt; 自定义）</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="col">
           <label class="checkbox-row">
-            <input type="checkbox" id="preserve-thinking" onchange="onPolicyFieldChanged()">
+            <input type="checkbox" id="preserve-thinking" checked onchange="onPolicyFieldChanged()">
             <span class="label-text">保留历史推理 (preserve_thinking)</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="preserve_thinking 说明" aria-expanded="false">?</button>
@@ -837,6 +1034,16 @@
       </div>
 
       <div class="api-url-display" id="api-url" style="display:none;"></div>
+
+      <div class="launch-cmd-panel" id="launch-cmd-panel" style="display:none;">
+        <h3>本次 llama-server 启动命令</h3>
+        <p class="launch-cmd-hint">与面板当前进程等价的 CMD 一行命令（含 PATH，便于在终端手动复现）。OpenAI API 仍由面板内代理提供，单独运行 llama 时客户端应直连下方 llama 端口（API 端口 +1）。</p>
+        <div class="launch-cmd-toolbar">
+          <button type="button" class="btn btn-refresh" id="btn-copy-launch-full" onclick="copyLaunchCommand('full')">复制完整命令</button>
+          <button type="button" class="btn btn-refresh" id="btn-copy-launch-llama" onclick="copyLaunchCommand('llama')">仅复制 llama 参数行</button>
+        </div>
+        <pre class="launch-cmd-pre" id="launch-cmd-text"></pre>
+      </div>
     </div>
 
     <!-- Logs -->
@@ -887,6 +1094,25 @@
     /** Track last rendered log lines to avoid re-rendering on each refresh. */
     let lastLogLines = { server: null, proxy: null };
     let gpuAutoRefresh = null;
+    let systemInfoLoadedOnce = false;
+    let gpuMonitorActive = false;
+
+    // GPU 显存峰值历史记录，按 GPU index 分组，每张卡最多保留 10 条
+    let gpuPeakMemoryHistory = {}; // { "0": [...], "1": [...] }
+    /** @type {{ full_command?: string, llama_command?: string, path_command?: string } | null} */
+    let lastLaunchCommands = null;
+
+    // 加载历史
+    try {
+      const saved = localStorage.getItem('gpu_peak_memory_history');
+      if (saved) gpuPeakMemoryHistory = JSON.parse(saved);
+    } catch (_) { /* ignore */ }
+
+    function saveGpuPeakHistory() {
+      try {
+        localStorage.setItem('gpu_peak_memory_history', JSON.stringify(gpuPeakMemoryHistory));
+      } catch (_) { /* ignore */ }
+    }
 
     const LAUNCH_FORM_FIELD_IDS = [
       'profile-select', 'gguf-select', 'port-input', 'ctx-select', 'ctx-custom',
@@ -897,7 +1123,24 @@
     // ── CTX dropdown helpers ──
     const CTX_PRESETS = [
       '4096', '8192', '12288', '16384', '32768', '65536',
-      '98304', '131072', '163840', '196608', '262144',
+      '98304', '131072', '163840', '196608', '262144', '1048576',
+    ];
+
+    const SAMPLING_PRESETS_UI = {
+      thinking: {
+        temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0,
+        presence_penalty: 0.0, repetition_penalty: 1.0,
+      },
+      non_thinking: {
+        temperature: 0.7, top_p: 0.80, top_k: 20, min_p: 0.0,
+        presence_penalty: 1.5, repetition_penalty: 1.0,
+      },
+    };
+
+    const POLICY_NUMERIC_IDS = [
+      'temperature-input', 'top-p-input', 'top-k-input', 'min-p-input',
+      'presence-penalty-input', 'repetition-penalty-input',
+      'max-tokens-input', 'max-reasoning-tokens-input',
     ];
 
     function setCtxValue(num) {
@@ -1074,14 +1317,44 @@
       }
     }
 
+    function setCardCollapsed(card, btn, collapsed) {
+      card.classList.toggle('collapsed', collapsed);
+      btn.setAttribute('aria-expanded', String(!collapsed));
+      btn.textContent = collapsed ? '展开' : '收起';
+    }
+
+    function onSystemInfoPanelExpanded() {
+      if (!systemInfoLoadedOnce) {
+        systemInfoLoadedOnce = true;
+        loadSystemInfo();
+      }
+    }
+
+    function onGpuMonitorPanelExpanded() {
+      gpuMonitorActive = true;
+      loadGpuStats();
+      startGpuAutoRefresh();
+    }
+
+    function onGpuMonitorPanelCollapsed() {
+      gpuMonitorActive = false;
+      if (gpuAutoRefresh) {
+        clearInterval(gpuAutoRefresh);
+        gpuAutoRefresh = null;
+      }
+    }
+
     function initSystemInfoCollapse() {
       const card = document.getElementById('card-system-info');
       const btn = document.getElementById('btn-toggle-system-info');
       if (!card || !btn) return;
+      setCardCollapsed(card, btn, true);
       btn.addEventListener('click', () => {
-        const collapsed = card.classList.toggle('collapsed');
-        btn.setAttribute('aria-expanded', String(!collapsed));
-        btn.textContent = collapsed ? '展开' : '收起';
+        const willExpand = card.classList.contains('collapsed');
+        setCardCollapsed(card, btn, !willExpand);
+        if (willExpand) {
+          onSystemInfoPanelExpanded();
+        }
       });
     }
 
@@ -1089,10 +1362,15 @@
       const card = document.getElementById('card-gpu-monitor');
       const btn = document.getElementById('btn-toggle-gpu-monitor');
       if (!card || !btn) return;
+      setCardCollapsed(card, btn, true);
       btn.addEventListener('click', () => {
-        const collapsed = card.classList.toggle('collapsed');
-        btn.setAttribute('aria-expanded', String(!collapsed));
-        btn.textContent = collapsed ? '展开' : '收起';
+        const willExpand = card.classList.contains('collapsed');
+        setCardCollapsed(card, btn, !willExpand);
+        if (willExpand) {
+          onGpuMonitorPanelExpanded();
+        } else {
+          onGpuMonitorPanelCollapsed();
+        }
       });
     }
 
@@ -1141,6 +1419,9 @@
             <div class="gpu-meta">显存带宽利用率 ${escHtml(memUtil)} · 温度 ${escHtml(temp)}</div>
           </div>`;
       }).join('');
+
+      // 渲染峰值历史
+      renderGpuPeakHistory();
     }
 
     async function loadGpuStats() {
@@ -1148,6 +1429,7 @@
         const res = await fetch('/api/gpu-stats');
         const data = await res.json();
         renderGpuStats(data);
+        recordGpuPeak(data);
       } catch (e) {
         const body = document.getElementById('gpu-monitor-body');
         if (body) {
@@ -1157,8 +1439,195 @@
       }
     }
 
+    function buildCurrentConfigKey() {
+      const gguf = selectedGguf ? (selectedGguf.split('\\').pop().split('/').pop()) : '未选择';
+      const ctx = getCtxValue();
+      const ctk = document.getElementById('ctk-input').value || 'q8_0';
+      const ctv = document.getElementById('ctv-input').value || 'q4_0';
+      const batch = document.getElementById('batch-input').value || 2048;
+      const ubatch = document.getElementById('ubatch-input').value || 512;
+      const ngpu = (document.getElementById('ngl-input').value || 'all').trim();
+      const para = document.getElementById('parallel-input').value || 1;
+      
+      return `model:${gguf}|ctx:${ctx}|kt_${ctk}|vt_${ctv}|batch:${batch}|ubatch:${ubatch}|ngpu:${ngpu}|para:${para}`;
+    }
+
+    function recordGpuPeak(data) {
+      if (!data || !data.ok || !data.devices || !data.devices.length) return;
+      
+      const configKey = buildCurrentConfigKey();
+      
+      for (const device of data.devices) {
+        const idx = String(device.index);
+        const usedMiB = device.memory_used_mib != null ? Math.round(device.memory_used_mib) : null;
+        const totalMiB = device.memory_total_mib != null ? Math.round(device.memory_total_mib) : null;
+        const usedPct = device.memory_used_percent != null ? Math.round(device.memory_used_percent) : null;
+        
+        if (usedMiB == null) continue;
+        
+        if (!gpuPeakMemoryHistory[idx]) {
+          gpuPeakMemoryHistory[idx] = [];
+        }
+        
+        const history = gpuPeakMemoryHistory[idx];
+        
+        const existingIdx = history.findIndex(h => h.config === configKey);
+        if (existingIdx >= 0) {
+          if (usedMiB > history[existingIdx].max_used_mib) {
+            history[existingIdx].used_mib = usedMiB;
+            history[existingIdx].used_pct = usedPct;
+            history[existingIdx].max_used_mib = usedMiB;
+            history[existingIdx].timestamp = Date.now();
+          }
+        } else {
+          history.push({
+            config: configKey,
+            used_mib: usedMiB,
+            total_mib: totalMiB,
+            used_pct: usedPct,
+            max_used_mib: usedMiB,
+            timestamp: Date.now()
+          });
+        }
+        
+        history.sort((a, b) => b.timestamp - a.timestamp);
+        gpuPeakMemoryHistory[idx] = history.slice(0, 10);
+      }
+      
+      saveGpuPeakHistory();
+      renderGpuPeakHistory();
+    }
+
+    function renderGpuPeakHistory() {
+      const container = document.getElementById('gpu-peak-table-container');
+      const section = document.getElementById('gpu-peak-section');
+      if (!container || !gpuPeakMemoryHistory || Object.keys(gpuPeakMemoryHistory).length === 0) {
+        if (section) section.style.display = 'none';
+        return;
+      }
+      
+      if (section) section.style.display = 'block';
+      
+      let html = '';
+      let hasData = false;
+      
+      for (const [gpuIdx, history] of Object.entries(gpuPeakMemoryHistory)) {
+        if (!history || history.length === 0) continue;
+        hasData = true;
+        
+        html += `<details class="gpu-peak-details" open style="margin-bottom: 8px;">`;
+        html += `<summary style="cursor: pointer; font-size: 0.85rem; color: #ccc; font-weight: 600; list-style: none;">`;
+        html += `GPU ${gpuIdx} <span style="color: #888; font-weight: normal;">(${history.length}/10 条)</span>`;
+        html += `</summary>`;
+        
+        html += `<div style="overflow-x: auto;">`;
+        html += `<table class="gpu-peak-table">`;
+        html += `<thead>`;
+        html += `<tr style="color: #888; border-bottom: 1px solid #444;">`;
+        html += `<th style="padding: 4px 6px; text-align: left; width: 35%;">配置</th>`;
+        html += `<th style="padding: 4px 6px; text-align: right; width: 15%;">当前</th>`;
+        html += `<th style="padding: 4px 6px; text-align: right; width: 15%;">峰值</th>`;
+        html += `<th style="padding: 4px 6px; text-align: right; width: 15%;">占比</th>`;
+        html += `<th style="padding: 4px 6px; text-align: right; width: 20%;">记录时间</th>`;
+        html += `</tr>`;
+        html += `</thead>`;
+        html += `<tbody>`;
+        
+        for (const entry of history) {
+          const timeStr = new Date(entry.timestamp).toLocaleString('zh-CN', { hour12: false });
+          const pct = entry.used_pct != null ? `${entry.used_pct}%` : '—';
+          const totalLabel = entry.total_mib != null ? `<br><span style="font-size:0.7rem;color:#888;">/${entry.total_mib}MiB</span>` : '';
+          
+          const configDisplay = formatConfigDisplay(entry.config);
+          const memColor = getMemoryColor(entry.used_pct);
+          
+          html += `<tr style="border-bottom: 1px solid #333;">`;
+          html += `<td style="padding: 4px 6px; color: #ccc; word-break: break-all;" title="${escHtml(entry.config)}">${configDisplay}</td>`;
+          html += `<td style="padding: 4px 6px; text-align: right; color: #4fc3f7;">${entry.used_mib}MiB${totalLabel}</td>`;
+          html += `<td style="padding: 4px 6px; text-align: right; color: #ff9800; font-weight: bold;">${entry.max_used_mib}MiB</td>`;
+          html += `<td style="padding: 4px 6px; text-align: right; color: ${memColor};">${pct}</td>`;
+          html += `<td style="padding: 4px 6px; text-align: right; color: #888; font-size: 0.7rem;">${timeStr}</td>`;
+          html += `</tr>`;
+        }
+        
+        html += `</tbody></table></div></details>`;
+      }
+      
+      if (!hasData) {
+        if (section) section.style.display = 'none';
+        return;
+      }
+      
+      container.innerHTML = html;
+    }
+
+    function formatConfigDisplay(config) {
+      const parts = config.split('|');
+      const displayParts = [];
+      
+      for (const part of parts) {
+        const colonIdx = part.indexOf(':');
+        if (colonIdx === -1) continue;
+        const key = part.substring(0, colonIdx);
+        const value = part.substring(colonIdx + 1);
+        if (!value) continue;
+        
+        switch (key) {
+          case 'model':
+            displayParts.unshift(`<strong>模型:</strong> ${escHtml(value)}`);
+            break;
+          case 'ctx':
+            displayParts.push(`上下文 ${formatNumber(value)} token`);
+            break;
+          case 'kt':
+            displayParts.push(`KV Cache K: ${value}`);
+            break;
+          case 'vt':
+            displayParts.push(`KV Cache V: ${value}`);
+            break;
+          case 'batch':
+            displayParts.push(`batch: ${formatNumber(value)}`);
+            break;
+          case 'ubatch':
+            displayParts.push(`ubatch: ${formatNumber(value)}`);
+            break;
+          case 'ngpu':
+            displayParts.push(`GPU层: ${value}`);
+            break;
+          case 'para':
+            displayParts.push(`并行: ${value}`);
+            break;
+        }
+      }
+      
+      return displayParts.join('<br>');
+    }
+
+    function formatNumber(n) {
+      const num = parseInt(n, 10);
+      if (isNaN(num)) return n;
+      return num.toLocaleString();
+    }
+
+    function getMemoryColor(pct) {
+      if (pct == null) return '#888';
+      if (pct >= 90) return '#f44336';
+      if (pct >= 75) return '#ff9800';
+      return '#4fc3f7';
+    }
+
+    function clearGpuPeakHistory() {
+      if (confirm('确定要清空所有 GPU 显存峰值记录吗？')) {
+        gpuPeakMemoryHistory = {};
+        saveGpuPeakHistory();
+        renderGpuPeakHistory();
+      }
+    }
+
     function startGpuAutoRefresh() {
       if (gpuAutoRefresh) clearInterval(gpuAutoRefresh);
+      gpuAutoRefresh = null;
+      if (!gpuMonitorActive) return;
       const el = document.getElementById('gpu-auto-refresh');
       if (el && el.checked) {
         gpuAutoRefresh = setInterval(loadGpuStats, 2000);
@@ -1208,9 +1677,6 @@
       initSystemInfoCollapse();
       initGpuMonitorCollapse();
       initFieldHelp();
-      loadSystemInfo();
-      loadGpuStats();
-      startGpuAutoRefresh();
       showLoading('加载 Profiles...');
       try {
         const res = await fetch('/api/profiles');
@@ -1399,10 +1865,67 @@
       return block && block.style.display !== 'none';
     }
 
+    function getSamplingMode() {
+      return document.getElementById('sampling-mode-select').value || 'thinking';
+    }
+
+    function applySamplingPresetToForm(mode) {
+      const preset = SAMPLING_PRESETS_UI[mode];
+      if (!preset) return;
+      document.getElementById('temperature-input').value = preset.temperature;
+      document.getElementById('top-p-input').value = preset.top_p;
+      document.getElementById('top-k-input').value = preset.top_k;
+      document.getElementById('min-p-input').value = preset.min_p;
+      document.getElementById('presence-penalty-input').value = preset.presence_penalty;
+      document.getElementById('repetition-penalty-input').value = preset.repetition_penalty;
+    }
+
+    function setSamplingFieldsReadOnly(locked) {
+      const custom = !locked;
+      POLICY_NUMERIC_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = locked;
+      });
+      const hint = document.getElementById('sampling-fields-locked');
+      if (hint) {
+        hint.checked = locked;
+        hint.disabled = true;
+      }
+    }
+
+    function onSamplingModeChanged() {
+      const mode = getSamplingMode();
+      if (mode !== 'custom') {
+        applySamplingPresetToForm(mode);
+        setSamplingFieldsReadOnly(true);
+      } else {
+        setSamplingFieldsReadOnly(false);
+      }
+      onPolicyFieldChanged();
+    }
+
+    function readPolicyNumeric(id, fallback, asInt) {
+      const el = document.getElementById(id);
+      const raw = el ? el.value : '';
+      const n = asInt ? parseInt(raw, 10) : parseFloat(raw);
+      return Number.isFinite(n) ? n : fallback;
+    }
+
     function getPolicyFormState() {
       const state = {
         thinking_enabled: document.getElementById('thinking-enabled').checked,
         preserve_thinking: document.getElementById('preserve-thinking').checked,
+        sampling_mode: getSamplingMode(),
+        temperature: readPolicyNumeric('temperature-input', 1.0, false),
+        top_p: readPolicyNumeric('top-p-input', 0.95, false),
+        top_k: readPolicyNumeric('top-k-input', 20, true),
+        min_p: readPolicyNumeric('min-p-input', 0, false),
+        presence_penalty: readPolicyNumeric('presence-penalty-input', 0, false),
+        repetition_penalty: readPolicyNumeric('repetition-penalty-input', 1.0, false),
+        max_tokens: readPolicyNumeric('max-tokens-input', 131072, true),
+        max_reasoning_tokens: readPolicyNumeric('max-reasoning-tokens-input', 262144, true),
+        custom_params_text: (document.getElementById('custom-params-input').value || ''),
+        custom_params_priority: document.getElementById('custom-params-priority').value || 'middle',
       };
       if (policySupportsReasoningEffort()) {
         state.reasoning_effort = document.getElementById('reasoning-effort-select').value;
@@ -1410,27 +1933,63 @@
       return state;
     }
 
+    function applyPolicyToForm(policy) {
+      document.getElementById('thinking-enabled').checked = !!policy.thinking_enabled;
+      document.getElementById('preserve-thinking').checked = !!policy.preserve_thinking;
+      const mode = policy.sampling_mode || 'thinking';
+      document.getElementById('sampling-mode-select').value =
+        ['thinking', 'non_thinking', 'custom'].includes(mode) ? mode : 'thinking';
+      if (mode === 'custom') {
+        document.getElementById('temperature-input').value = policy.temperature ?? 1.0;
+        document.getElementById('top-p-input').value = policy.top_p ?? 0.95;
+        document.getElementById('top-k-input').value = policy.top_k ?? 20;
+        document.getElementById('min-p-input').value = policy.min_p ?? 0;
+        document.getElementById('presence-penalty-input').value = policy.presence_penalty ?? 0;
+        document.getElementById('repetition-penalty-input').value = policy.repetition_penalty ?? 1.0;
+        setSamplingFieldsReadOnly(false);
+      } else {
+        applySamplingPresetToForm(mode);
+        setSamplingFieldsReadOnly(true);
+      }
+      document.getElementById('max-tokens-input').value = policy.max_tokens ?? 131072;
+      document.getElementById('max-reasoning-tokens-input').value = policy.max_reasoning_tokens ?? 262144;
+      document.getElementById('custom-params-input').value = policy.custom_params_text || '';
+      const pr = policy.custom_params_priority || 'middle';
+      const prSel = document.getElementById('custom-params-priority');
+      if (prSel && ['lowest', 'middle', 'highest'].includes(pr)) {
+        prSel.value = pr;
+      }
+    }
+
     function snapshotFromServerPolicy(policy) {
-      const state = {
+      return {
         thinking_enabled: !!policy.thinking_enabled,
         preserve_thinking: !!policy.preserve_thinking,
+        sampling_mode: policy.sampling_mode || 'thinking',
+        temperature: policy.temperature,
+        top_p: policy.top_p,
+        top_k: policy.top_k,
+        min_p: policy.min_p,
+        presence_penalty: policy.presence_penalty,
+        repetition_penalty: policy.repetition_penalty,
+        max_tokens: policy.max_tokens,
+        max_reasoning_tokens: policy.max_reasoning_tokens,
+        custom_params_text: policy.custom_params_text || '',
+        custom_params_priority: policy.custom_params_priority || 'middle',
+        reasoning_effort: policy.supports_reasoning_effort ? policy.reasoning_effort : undefined,
       };
-      if (policy.supports_reasoning_effort && policy.reasoning_effort) {
-        state.reasoning_effort = policy.reasoning_effort;
-      }
-      return state;
     }
 
     function policyStatesEqual(a, b) {
       if (!a || !b) return false;
-      if (a.thinking_enabled !== b.thinking_enabled) return false;
-      if (a.preserve_thinking !== b.preserve_thinking) return false;
-      const aEffort = a.reasoning_effort;
-      const bEffort = b.reasoning_effort;
-      if (aEffort != null || bEffort != null) {
-        return aEffort === bEffort;
-      }
-      return true;
+      const keys = [
+        'thinking_enabled', 'preserve_thinking', 'sampling_mode',
+        'temperature', 'top_p', 'top_k', 'min_p',
+        'presence_penalty', 'repetition_penalty',
+        'max_tokens', 'max_reasoning_tokens', 'reasoning_effort',
+        'custom_params_text', 'custom_params_priority',
+      ];
+      return keys.every(k => a[k] === b[k]);
     }
 
     function formatSavedPolicyMessage(snapshot) {
@@ -1438,11 +1997,32 @@
       const parts = [
         'enable_thinking: ' + onOff(snapshot.thinking_enabled),
         'preserve_thinking: ' + onOff(snapshot.preserve_thinking),
+        'sampling: ' + (snapshot.sampling_mode || 'thinking'),
       ];
       if (snapshot.reasoning_effort != null && snapshot.reasoning_effort !== '') {
         parts.push('reasoning_effort: ' + snapshot.reasoning_effort);
       }
-      return '✓ 策略已保存，将作用于后续经代理的 API 请求 · ' + parts.join(' · ');
+      return '✓ 策略已保存 · ' + parts.join(' · ');
+    }
+
+    function policySamplingForLlamaOverrides() {
+      const p = getPolicyFormState();
+      let samp;
+      if (p.sampling_mode === 'custom') {
+        samp = p;
+      } else if (!p.thinking_enabled) {
+        samp = SAMPLING_PRESETS_UI.non_thinking;
+      } else {
+        samp = p.sampling_mode === 'non_thinking'
+          ? SAMPLING_PRESETS_UI.non_thinking
+          : SAMPLING_PRESETS_UI.thinking;
+      }
+      return {
+        temp: samp.temperature,
+        top_p: samp.top_p,
+        top_k: samp.top_k,
+        min_p: samp.min_p,
+      };
     }
 
     function showSavedPolicyBanner() {
@@ -1457,6 +2037,10 @@
       if (!el) return;
       el.textContent = message;
       el.className = 'policy-save-status err';
+    }
+
+    function onThinkingToggleChanged() {
+      onPolicyFieldChanged();
     }
 
     function onPolicyFieldChanged() {
@@ -1485,10 +2069,16 @@
       block.style.display = supportsEffort ? '' : 'none';
       if (supportsEffort) {
         const options = policy.reasoning_effort_options || ['low', 'medium', 'xhigh'];
-        populateReasoningEffortSelect(options, policy.reasoning_effort || 'medium');
+        const fallback = policy.effort_style === 'qwen4' ? 'high' : 'medium';
+        populateReasoningEffortSelect(options, policy.reasoning_effort || fallback);
+        const hint = document.getElementById('reasoning-effort-hint');
+        if (hint) {
+          hint.textContent = policy.effort_style === 'qwen4'
+            ? 'Qwen4：low / high / xhigh（默认 high）。关闭 Thinking 时不注入 effort。'
+            : 'Qwen3.8：low / medium / xhigh。客户端未传时由代理按此处默认值注入。';
+        }
       }
-      document.getElementById('thinking-enabled').checked = !!policy.thinking_enabled;
-      document.getElementById('preserve-thinking').checked = !!policy.preserve_thinking;
+      applyPolicyToForm(policy);
       savedPolicySnapshot = snapshotFromServerPolicy(policy);
       showSavedPolicyBanner();
     }
@@ -1497,8 +2087,8 @@
       const labels = {
         low: 'low（更快）',
         medium: 'medium',
-        high: 'high',
-        xhigh: 'xhigh（Qwen3.8）',
+        high: 'high（Qwen4 默认）',
+        xhigh: 'xhigh',
       };
       const sel = document.getElementById('reasoning-effort-select');
       sel.innerHTML = '';
@@ -1518,12 +2108,9 @@
       const statusEl = document.getElementById('policy-save-status');
       statusEl.textContent = '正在保存…';
       statusEl.className = 'policy-save-status';
-      const body = {
-        thinking_enabled: document.getElementById('thinking-enabled').checked,
-        preserve_thinking: document.getElementById('preserve-thinking').checked,
-      };
-      if (document.getElementById('reasoning-effort-block').style.display !== 'none') {
-        body.reasoning_effort = document.getElementById('reasoning-effort-select').value;
+      const body = getPolicyFormState();
+      if (document.getElementById('reasoning-effort-block').style.display === 'none') {
+        delete body.reasoning_effort;
       }
       if (selectedProfile) {
         body.profile_name = selectedProfile;
@@ -1568,7 +2155,10 @@
         return;
       }
 
-      const overrides = collectOverrides();
+      const overrides = {
+        ...collectOverrides(),
+        ...policySamplingForLlamaOverrides(),
+      };
 
       showLoading('正在启动 llama-server...');
       try {
@@ -1646,6 +2236,53 @@
       return ov;
     }
 
+    function setLaunchCommandPanel(commands) {
+      const panel = document.getElementById('launch-cmd-panel');
+      const pre = document.getElementById('launch-cmd-text');
+      if (!commands || !commands.full_command) {
+        lastLaunchCommands = null;
+        panel.style.display = 'none';
+        pre.textContent = '';
+        return;
+      }
+      lastLaunchCommands = commands;
+      pre.textContent = commands.full_command;
+      panel.style.display = 'block';
+    }
+
+    async function copyLaunchCommand(mode) {
+      const cmds = lastLaunchCommands;
+      if (!cmds) {
+        alert('暂无启动命令，请先成功启动服务');
+        return;
+      }
+      const text = mode === 'llama'
+        ? (cmds.llama_command || '')
+        : (cmds.full_command || cmds.llama_command || '');
+      if (!text) {
+        alert('命令为空');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      const btn = mode === 'llama'
+        ? document.getElementById('btn-copy-launch-llama')
+        : document.getElementById('btn-copy-launch-full');
+      const prev = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(() => { btn.textContent = prev; }, 2000);
+    }
+
     // ── UI updates ──
     function updateUIAfterStart(data) {
       hideLoading();
@@ -1661,6 +2298,7 @@
       apiUrl.style.display = 'block';
       apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
 
+      setLaunchCommandPanel(data.launch_commands || null);
       loadLogs();
       startLogAutoRefresh();
       setLaunchConfigLocked(true);
@@ -1674,6 +2312,7 @@
       statusBar.className = 'status';
       document.getElementById('status-text').textContent = '已停止';
       document.getElementById('api-url').style.display = 'none';
+      setLaunchCommandPanel(null);
 
       stopLogAutoRefresh();
     }
@@ -1699,6 +2338,7 @@
           const apiUrl = document.getElementById('api-url');
           apiUrl.style.display = 'block';
           apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
+          setLaunchCommandPanel(data.launch_commands || null);
 
           // Restore config from /api/config so the form reflects the running state
           try {
@@ -1729,6 +2369,7 @@
           statusBar.className = 'status';
           document.getElementById('status-text').textContent = '未运行';
           document.getElementById('api-url').style.display = 'none';
+          setLaunchCommandPanel(null);
           document.getElementById('btn-start').disabled = false;
           document.getElementById('btn-stop').disabled = true;
           setLaunchConfigLocked(false);

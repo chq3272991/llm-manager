@@ -100,7 +100,7 @@ python -m server
 1. **选择 Profile**：下拉选择 Qwen3.6-35B / Qwen3.8-27B 预设
 2. **选择 GGUF**：自动扫描对应 models 目录下的模型文件
 3. **调整参数**：对外 API 端口（默认 18791）、上下文、KV Cache、Batch、ngl、可选 Vision + mmproj 等
-4. **对话策略**：代理只补全 `chat_template_kwargs`。**Qwen3.6**：`enable_thinking`、`preserve_thinking`；**Qwen3.8** 另可设 `reasoning_effort`（low/medium/xhigh）
+4. **对话策略**：代理补全 `chat_template_kwargs` 与采样/输出上限（对齐 [Qwen4 模型卡](https://huggingface.co/Qwen/Qwen4-35B-A3B) Thinking / Non-thinking 预设）。**Qwen3.6**：无 `reasoning_effort`；**Qwen3.8**：low/medium/xhigh；**Qwen4**：low/high/xhigh
 5. **启动/停止**：拉起 llama-server（本机端口+1，如 18792）与 API 代理（对外端口）
 6. **实时日志**：Tab 切换 llama-server / 代理请求参数
 

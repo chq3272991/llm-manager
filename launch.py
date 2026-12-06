@@ -29,6 +29,8 @@ _proxy_bind: str = "0.0.0.0"  # proxy listen address from last start
 _profile: Dict[str, Any] = {}  # last known profile
 _profile_key: str = ""  # profiles.json key, e.g. qwen38-27B
 _api_key: str = ""
+_last_argv: List[str] = []
+_last_llama_bin: str = ""
 
 # Back-compat alias used by server config endpoint
 _port = _public_port
@@ -308,6 +310,42 @@ def build_argv(
     return argv, llama_bin
 
 
+def argv_to_cmdline(argv: List[str]) -> str:
+    """Format argv for copy-paste into a shell (Windows cmd uses list2cmdline)."""
+    if not argv:
+        return ""
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    import shlex
+
+    return shlex.join(argv)
+
+
+def path_setup_for_bin(llama_bin: str) -> str:
+    """Prefix so CUDA DLLs next to llama-server.exe are found when run manually."""
+    if not llama_bin:
+        return ""
+    if os.name == "nt":
+        return f'set "PATH={llama_bin};%PATH%"'
+    return f'export PATH="{llama_bin}:$PATH"'
+
+
+def get_launch_commands() -> Dict[str, Any]:
+    """Return last llama-server command used by the panel (empty if not started)."""
+    if not _last_argv:
+        return {}
+    cmdline = argv_to_cmdline(_last_argv)
+    path_setup = path_setup_for_bin(_last_llama_bin)
+    full = f"{path_setup} && {cmdline}" if path_setup and cmdline else cmdline
+    return {
+        "argv": list(_last_argv),
+        "llama_command": cmdline,
+        "path_command": path_setup,
+        "full_command": full,
+        "llama_bin": _last_llama_bin,
+    }
+
+
 # ─────────────────── start / stop ───────────────────
 def start(
     root: str,
@@ -319,6 +357,7 @@ def start(
     """Start llama-server and return status dict."""
     global _server_process, _server_pid, _log_path, _public_port, _internal_port
     global _proxy_bind, _profile, _profile_key, _api_key, _log_file_handle, _port
+    global _last_argv, _last_llama_bin
 
     if is_running():
         return {"ok": False, "error": "Already running"}
@@ -327,6 +366,9 @@ def start(
         argv, llama_bin = build_argv(root, profile, gguf, overrides)
     except FileNotFoundError as e:
         return {"ok": False, "error": str(e)}
+
+    _last_argv = list(argv)
+    _last_llama_bin = llama_bin
 
     if not check_cuda_dll(llama_bin):
         return {"ok": False, "error": "CUDA 12 runtime DLL missing (cudart64_12.dll / cublas64_12.dll / cublasLt64_12.dll)"}
@@ -424,7 +466,7 @@ def _health_checker():
 
 def stop() -> Dict[str, Any]:
     """Stop the running llama-server process."""
-    global _server_process, _server_pid
+    global _server_process, _server_pid, _last_argv, _last_llama_bin
 
     pid = _server_pid
     proc_ref = _server_process
@@ -433,6 +475,8 @@ def stop() -> Dict[str, Any]:
     if not was_running and not pid:
         _server_process = None
         _server_pid = None
+        _last_argv = []
+        _last_llama_bin = ""
         _close_log_file_handle()
         return {"ok": True}
 
@@ -450,11 +494,15 @@ def stop() -> Dict[str, Any]:
         _close_log_file_handle()
         _server_process = None
         _server_pid = None
+        _last_argv = []
+        _last_llama_bin = ""
         return {"ok": True}
     except Exception as e:
         _server_process = None
         _server_pid = None
         _close_log_file_handle()
+        _last_argv = []
+        _last_llama_bin = ""
         return {"ok": False, "error": str(e)}
 
 
@@ -465,7 +513,7 @@ def get_status() -> Dict[str, Any]:
     if running:
         url = f"http://127.0.0.1:{_internal_port}/v1/models"
         health = _health_request(url)
-    return {
+    out: Dict[str, Any] = {
         "running": running,
         "pid": _server_pid,
         "healthy": health,
@@ -474,6 +522,9 @@ def get_status() -> Dict[str, Any]:
         "internal_port": _internal_port,
         "proxy_running": False,
     }
+    if running:
+        out["launch_commands"] = get_launch_commands()
+    return out
 
 
 def get_logs(n_lines: int = 200) -> List[str]:

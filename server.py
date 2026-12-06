@@ -58,6 +58,17 @@ class ChatPolicyRequest(BaseModel):
     thinking_enabled: Optional[bool] = None
     reasoning_effort: Optional[str] = None
     preserve_thinking: Optional[bool] = None
+    sampling_mode: Optional[str] = None
+    temperature: Optional[float] = None
+    top_p: Optional[float] = None
+    top_k: Optional[int] = None
+    min_p: Optional[float] = None
+    presence_penalty: Optional[float] = None
+    repetition_penalty: Optional[float] = None
+    max_tokens: Optional[int] = None
+    max_reasoning_tokens: Optional[int] = None
+    custom_params_text: Optional[str] = None
+    custom_params_priority: Optional[str] = None
     profile_name: Optional[str] = None
 # ── load profiles ────────────────────────────────────────────────────
 def _load_profiles() -> Dict[str, Any]:
@@ -269,6 +280,7 @@ async def api_start(req: StartRequest):
         raise HTTPException(400, proxy_result.get("error", "Failed to start API proxy"))
 
     result["proxy_running"] = True
+    result["launch_commands"] = lm.get_launch_commands()
     return result
 
 
