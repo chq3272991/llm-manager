@@ -68,7 +68,7 @@ class ChatPolicyRequest(BaseModel):
     max_tokens: Optional[int] = None
     max_reasoning_tokens: Optional[int] = None
     custom_params_text: Optional[str] = None
-    custom_params_priority: Optional[str] = None
+    merge_priority: Optional[str] = None
     profile_name: Optional[str] = None
 # ── load profiles ────────────────────────────────────────────────────
 def _load_profiles() -> Dict[str, Any]:
@@ -107,15 +107,17 @@ async def _on_shutdown():
         await asyncio.to_thread(lm.stop)
 
 
-async def _wait_llama_healthy(timeout_sec: int = 120) -> bool:
+async def _wait_llama_healthy(timeout_sec: int = 120) -> tuple[bool, str]:
     for _ in range(timeout_sec):
         status = lm.get_status()
         if status.get("healthy"):
-            return True
+            return True, ""
         if not lm.is_running():
-            return False
+            hint = await asyncio.to_thread(lm.summarize_llama_failure)
+            return False, hint or "llama-server 进程已退出"
         await asyncio.sleep(1)
-    return False
+    hint = await asyncio.to_thread(lm.summarize_llama_failure)
+    return False, hint or f"在 {timeout_sec} 秒内未通过健康检查（/v1/models）"
 
 
 # ── serve index.html ─────────────────────────────────────────────────
@@ -199,6 +201,7 @@ async def api_get_profile(profile_name: str):
         "name": profile_name,
         "profile": profile,
         "ggufs": ggufs,
+        "gguf_warnings": lm.gguf_warnings_for_paths(ggufs),
         "mmprojs": mmprojs,
     }
 
@@ -259,16 +262,29 @@ async def api_start(req: StartRequest):
     except FileNotFoundError as e:
         raise HTTPException(400, str(e)) from e
 
+    gguf_issue = lm.describe_gguf_readiness(gguf)
+    if gguf_issue:
+        raise HTTPException(400, gguf_issue)
+
+    llama_issue = lm.llama_too_old_for_profile(
+        root, profile, req.profile_name, req.overrides
+    )
+    if llama_issue:
+        raise HTTPException(400, llama_issue)
+
     result = await asyncio.to_thread(
         lm.start, root, profile, gguf, req.overrides, req.profile_name
     )
     if not result["ok"]:
         raise HTTPException(400, result.get("error", "Start failed"))
 
-    healthy = await _wait_llama_healthy()
+    healthy, fail_reason = await _wait_llama_healthy()
     if not healthy:
         await asyncio.to_thread(lm.stop)
-        raise HTTPException(504, "llama-server did not become healthy within timeout")
+        detail = "llama-server 启动失败"
+        if fail_reason:
+            detail += f": {fail_reason}"
+        raise HTTPException(504, detail)
 
     bind = str(ov.get("bind", profile["defaults"]["bind"]))
     api_key = str(ov.get("api_key", profile["defaults"]["api_key"]))

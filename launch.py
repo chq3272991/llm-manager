@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+_SPLIT_GGUF_RE = re.compile(
+    r"^(?P<prefix>.+)-(?P<idx>\d{5})-of-(?P<total>\d{5})\.gguf$",
+    re.IGNORECASE,
+)
 
 # ─────────────────── globals ───────────────────
 _server_process: Optional[subprocess.Popen] = None
@@ -59,6 +65,149 @@ def resolve_bin_path(root: str, preferred: str = "llama.cpp-bin") -> str:
     return ""
 
 
+def missing_gguf_split_shards(gguf_path: str) -> List[str]:
+    """Return filenames of missing shards for a split GGUF (empty if single-file or complete)."""
+    path = Path(gguf_path)
+    m = _SPLIT_GGUF_RE.match(path.name)
+    if not m:
+        return []
+    prefix = m.group("prefix")
+    total = int(m.group("total"))
+    if total <= 1:
+        return []
+    missing: List[str] = []
+    for i in range(1, total + 1):
+        part = f"{prefix}-{i:05d}-of-{total:05d}.gguf"
+        if not (path.parent / part).is_file():
+            missing.append(part)
+    return missing
+
+
+def describe_gguf_readiness(gguf_path: str) -> Optional[str]:
+    """None if the file is loadable; otherwise a short explanation for the UI/API."""
+    if not gguf_path:
+        return "未指定 GGUF 文件"
+    if not os.path.isfile(gguf_path):
+        return f"GGUF 文件不存在: {gguf_path}"
+    missing = missing_gguf_split_shards(gguf_path)
+    if missing:
+        return (
+            f"分片模型不完整，缺少 {', '.join(missing)}。"
+            f"请将全部 *.gguf 分片放在同一目录: {Path(gguf_path).parent}"
+        )
+    return None
+
+
+def gguf_warnings_for_paths(paths: List[str]) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for p in paths:
+        msg = describe_gguf_readiness(p)
+        if msg:
+            out[str(p)] = msg
+    return out
+
+
+MIN_LLAMA_BUILD_QWEN4 = 12969
+
+_LLAMA_FAILURE_GENERIC = (
+    "exiting due to model loading error",
+    "operator(): cleaning up before exit",
+    "llama_model_load_from_file_impl: failed to load model",
+    "srv    load_model: failed to load model,",
+)
+
+
+def _append_llama_upgrade_hint(msg: str) -> str:
+    low = msg.lower()
+    if "pre-tokenizer type: 'qwen4'" in low or 'pre-tokenizer type: "qwen4"' in low:
+        return (
+            f"{msg}。当前 llama.cpp 过旧：Qwen4 需要 build ≥ {MIN_LLAMA_BUILD_QWEN4}（建议 b12977）。"
+            "请从 https://github.com/ggml-org/llama.cpp/releases 下载 Windows CUDA 12 预编译包，"
+            "整目录替换 llama.cpp-bin（exe 与 DLL 必须同一次构建）。"
+        )
+    if "unknown model architecture: 'qwen4" in low:
+        return (
+            f"{msg}。请升级 llama.cpp（Qwen4 建议 build ≥ {MIN_LLAMA_BUILD_QWEN4}）。"
+        )
+    return msg
+
+
+def summarize_llama_failure(n_lines: int = 60) -> str:
+    """Last meaningful error line from llama-server.log after a failed start."""
+    lines = get_logs(n_lines)
+    if not lines:
+        return ""
+    candidates: List[str] = []
+    for raw in reversed(lines):
+        line = raw.rstrip()
+        if " E " not in line:
+            continue
+        msg = line.partition(" E ")[2].strip()
+        low = msg.lower()
+        if any(g in msg for g in _LLAMA_FAILURE_GENERIC) and "unknown" not in low:
+            continue
+        candidates.append(msg)
+    if candidates:
+        return _append_llama_upgrade_hint(candidates[0])[:1200]
+    for raw in reversed(lines):
+        line = raw.rstrip()
+        low = line.lower()
+        if "error" in low or "failed" in low:
+            return _append_llama_upgrade_hint(line.strip())[:1200]
+    return _append_llama_upgrade_hint(lines[-1].rstrip())[:1200]
+
+
+def read_llama_build_number(bin_path: str) -> Optional[int]:
+    exe = os.path.join(bin_path, "llama-server.exe")
+    if not os.path.isfile(exe):
+        return None
+    try:
+        result = subprocess.run(
+            [exe, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            cwd=bin_path,
+        )
+        out = (result.stdout or "") + (result.stderr or "")
+        m = re.search(r"build\s+(\d+)", out, re.I)
+        return int(m.group(1)) if m else None
+    except Exception:
+        return None
+
+
+def profile_requires_qwen4_llama(profile_key: str, profile: Dict[str, Any]) -> bool:
+    key = (profile_key or "").lower()
+    name = str(profile.get("name", "")).lower()
+    return key.startswith("qwen4") or "qwen4" in name
+
+
+def llama_too_old_for_profile(
+    root: str,
+    profile: Dict[str, Any],
+    profile_key: str,
+    overrides: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    if not profile_requires_qwen4_llama(profile_key, profile):
+        return None
+    ov = overrides or {}
+    defaults = profile.get("defaults") or {}
+    bin_rel = ov.get("llama_bin", defaults.get("llama_bin", "llama.cpp-bin"))
+    bin_path = resolve_bin_path(root, str(bin_rel))
+    if not bin_path:
+        return None
+    build = read_llama_build_number(bin_path)
+    if build is None:
+        return None
+    if build < MIN_LLAMA_BUILD_QWEN4:
+        return (
+            f"当前 llama-server 为 build {build}，无法加载 Qwen4（需要 build ≥ {MIN_LLAMA_BUILD_QWEN4}，建议 b12977）。"
+            "请从 https://github.com/ggml-org/llama.cpp/releases 下载 Windows CUDA 12 预编译包，"
+            "整目录替换 llama.cpp-bin。"
+        )
+    return None
+
+
 def find_gguf(
     model_dir: str,
     patterns: List[str],
@@ -73,17 +222,21 @@ def find_gguf(
         else:
             return None
 
+    def _ok(path: Path) -> bool:
+        name = path.name
+        if any(ep in name for ep in exclude_patterns):
+            return False
+        return describe_gguf_readiness(str(path)) is None
+
     if patterns:
         for pat in patterns:
             matches = list(Path(full_dir).glob(pat))
             for m in matches:
-                name = m.name
-                if not any(ep in name for ep in exclude_patterns):
+                if _ok(m):
                     return str(m)
 
     for m in Path(full_dir).glob("*.gguf"):
-        name = m.name
-        if not any(ep in name for ep in exclude_patterns):
+        if _ok(m):
             return str(m)
     return None
 

@@ -477,6 +477,44 @@
     .btn-collapse:hover { color: #ccc; border-color: #555; }
     .card.collapsed .card-collapsible { display: none; }
 
+    .main-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .main-tab {
+      padding: 10px 18px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .main-tab:hover { color: #ddd; border-color: #555; }
+    .main-tab.active {
+      color: #fff;
+      background: var(--accent);
+      border-color: #3d6a9e;
+    }
+    .main-tab .tab-run-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      margin-left: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 6px var(--green);
+      vertical-align: middle;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .tab-panel > .card:first-child h2,
+    .tab-panel > .card:first-child .card-title-row { margin-top: 0; }
+
     .label-with-help {
       display: flex;
       align-items: center;
@@ -618,6 +656,14 @@
   <div class="container">
     <h1>🖥️ local-llm Web 控制面板</h1>
 
+    <nav class="main-tabs" role="tablist" aria-label="控制面板分区">
+      <button type="button" class="main-tab active" role="tab" id="main-tab-launch" aria-selected="true" aria-controls="tab-panel-launch" data-tab="launch">模型与启动</button>
+      <button type="button" class="main-tab" role="tab" id="main-tab-policy" aria-selected="false" aria-controls="tab-panel-policy" data-tab="policy">对话策略</button>
+      <button type="button" class="main-tab" role="tab" id="main-tab-run" aria-selected="false" aria-controls="tab-panel-run" data-tab="run">运行与日志<span id="tab-run-indicator" class="tab-run-dot" style="display:none;" title="服务运行中"></span></button>
+      <button type="button" class="main-tab" role="tab" id="main-tab-monitor" aria-selected="false" aria-controls="tab-panel-monitor" data-tab="monitor">监控</button>
+    </nav>
+
+    <div id="tab-panel-monitor" class="tab-panel" role="tabpanel" aria-labelledby="main-tab-monitor" hidden>
     <!-- System / environment -->
     <div class="card collapsed" id="card-system-info">
       <div class="card-title-row">
@@ -664,7 +710,9 @@
         </div>
       </div>
     </div>
+    </div>
 
+    <div id="tab-panel-launch" class="tab-panel active" role="tabpanel" aria-labelledby="main-tab-launch">
     <!-- Profile Selection -->
     <div class="card" id="card-launch-profile">
       <h2>1. 选择模型预设</h2>
@@ -869,7 +917,9 @@
         </div>
       </div>
     </div>
+    </div>
 
+    <div id="tab-panel-policy" class="tab-panel" role="tabpanel" aria-labelledby="main-tab-policy" hidden>
     <div class="card" id="card-chat-policy">
       <h2 class="label-with-help" style="border-bottom:1px solid var(--border);padding-bottom:6px;margin-top:0;">
         <span class="label-text">3. 对话策略（API 代理注入）</span>
@@ -985,19 +1035,23 @@
         </div>
       </div>
       <div class="row" style="margin-top:6px;">
-        <div class="col">
-          <label for="custom-params-priority" class="label-with-help">
-            <span class="label-text">自定义参数优先级</span>
+        <div class="col" style="flex:1 1 100%;">
+          <label for="merge-priority-select" class="label-with-help">
+            <span class="label-text">合并优先级 [API] · [UI] · [Custom]</span>
             <span class="help-wrap">
-              <button type="button" class="help-btn" aria-label="自定义参数优先级说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip"><strong>最高</strong>：覆盖 API 客户端与本页 UI 默认值。<strong>中间</strong>：低于 API 传参，高于本页 UI 表单（可覆盖 temperature 等 UI 注入）。<strong>最低</strong>：仅填补 API 与 UI 均未提供的字段。</span>
+              <button type="button" class="help-btn" aria-label="合并优先级说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">从左到右优先级<strong>依次降低</strong>（左侧覆盖右侧）。代理将三层数据按「低→高」叠合并后转发：最右侧先写入，最左侧最后写入并赢得字段冲突。<strong>API</strong>=客户端请求 JSON；<strong>UI</strong>=本页对话策略表单；<strong>Custom</strong>=上方自定义参数。</span>
             </span>
           </label>
-          <select id="custom-params-priority" onchange="onPolicyFieldChanged()">
-            <option value="middle" selected>中间（API &gt; 自定义 &gt; UI 表单）</option>
-            <option value="highest">最高（自定义 &gt; API &gt; UI）</option>
-            <option value="lowest">最低（API &gt; UI &gt; 自定义）</option>
+          <select id="merge-priority-select" onchange="onMergePriorityChanged()">
+            <option value="api,custom,ui">API &gt; Custom &gt; UI（默认）</option>
+            <option value="api,ui,custom">API &gt; UI &gt; Custom</option>
+            <option value="custom,api,ui">Custom &gt; API &gt; UI</option>
+            <option value="custom,ui,api">Custom &gt; UI &gt; API</option>
+            <option value="ui,api,custom">UI &gt; API &gt; Custom</option>
+            <option value="ui,custom,api">UI &gt; Custom &gt; API</option>
           </select>
+          <p id="merge-priority-preview" class="field-hint" style="margin-top:8px;">冲突时：API &gt; Custom &gt; UI</p>
         </div>
       </div>
       <div class="row" style="margin-top:10px;">
@@ -1019,7 +1073,9 @@
         </div>
       </div>
     </div>
+    </div>
 
+    <div id="tab-panel-run" class="tab-panel" role="tabpanel" aria-labelledby="main-tab-run" hidden>
     <div class="card">
       <h2>4. 启动 / 停止</h2>
       <div class="btn-group">
@@ -1069,6 +1125,7 @@
         <div class="line-ok">等待启动...</div>
       </div>
     </div>
+    </div>
   </div>
 
   <!-- Loading overlay -->
@@ -1084,6 +1141,7 @@
     let profiles = {};
     let selectedProfile = null;
     let selectedGguf = null;
+    let ggufWarnings = {};
     let selectedMmproj = null;
     let logAutoRefresh = null;
     let statusAutoRefresh = null;
@@ -1096,6 +1154,8 @@
     let gpuAutoRefresh = null;
     let systemInfoLoadedOnce = false;
     let gpuMonitorActive = false;
+    let activeMainTab = 'launch';
+    const MAIN_TAB_STORAGE_KEY = 'llm_manager_main_tab';
 
     // GPU 显存峰值历史记录，按 GPU index 分组，每张卡最多保留 10 条
     let gpuPeakMemoryHistory = {}; // { "0": [...], "1": [...] }
@@ -1330,18 +1390,103 @@
       }
     }
 
-    function onGpuMonitorPanelExpanded() {
-      gpuMonitorActive = true;
-      loadGpuStats();
-      startGpuAutoRefresh();
-    }
-
-    function onGpuMonitorPanelCollapsed() {
-      gpuMonitorActive = false;
+    function pauseGpuPolling() {
       if (gpuAutoRefresh) {
         clearInterval(gpuAutoRefresh);
         gpuAutoRefresh = null;
       }
+    }
+
+    function gpuSectionExpanded() {
+      const card = document.getElementById('card-gpu-monitor');
+      return card && !card.classList.contains('collapsed');
+    }
+
+    function onGpuMonitorPanelExpanded() {
+      gpuMonitorActive = true;
+      if (activeMainTab === 'monitor') {
+        loadGpuStats();
+        startGpuAutoRefresh();
+      }
+    }
+
+    function onGpuMonitorPanelCollapsed() {
+      gpuMonitorActive = false;
+      pauseGpuPolling();
+    }
+
+    function onMonitorTabShown() {
+      if (gpuSectionExpanded()) {
+        gpuMonitorActive = true;
+        loadGpuStats();
+        startGpuAutoRefresh();
+      }
+    }
+
+    function updateMainTabRunIndicator(running) {
+      const dot = document.getElementById('tab-run-indicator');
+      if (dot) dot.style.display = running ? 'inline-block' : 'none';
+    }
+
+    function syncLogAutoRefresh() {
+      const stopBtn = document.getElementById('btn-stop');
+      const serviceUp = stopBtn && !stopBtn.disabled;
+      if (serviceUp && activeMainTab === 'run') {
+        startLogAutoRefresh();
+      } else {
+        stopLogAutoRefresh();
+      }
+    }
+
+    function switchMainTab(tab) {
+      const allowed = ['launch', 'policy', 'run', 'monitor'];
+      if (!allowed.includes(tab)) return;
+      const prev = activeMainTab;
+      activeMainTab = tab;
+
+      document.querySelectorAll('.main-tab').forEach(btn => {
+        const on = btn.dataset.tab === tab;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      document.querySelectorAll('.tab-panel').forEach(panel => {
+        const on = panel.id === `tab-panel-${tab}`;
+        panel.classList.toggle('active', on);
+        if (on) panel.removeAttribute('hidden');
+        else panel.setAttribute('hidden', '');
+      });
+
+      try {
+        localStorage.setItem(MAIN_TAB_STORAGE_KEY, tab);
+      } catch (_) { /* ignore */ }
+
+      if (prev === 'run' && tab !== 'run') {
+        stopLogAutoRefresh();
+      }
+      if (tab === 'run') {
+        refreshStatus();
+        syncLogAutoRefresh();
+      }
+      if (prev === 'monitor' && tab !== 'monitor') {
+        pauseGpuPolling();
+      }
+      if (tab === 'monitor') {
+        onMonitorTabShown();
+      }
+    }
+
+    function initMainTabs() {
+      let initial = 'launch';
+      try {
+        const saved = localStorage.getItem(MAIN_TAB_STORAGE_KEY);
+        if (saved && ['launch', 'policy', 'run', 'monitor'].includes(saved)) {
+          initial = saved;
+        }
+      } catch (_) { /* ignore */ }
+      document.querySelectorAll('.main-tab').forEach(btn => {
+        btn.addEventListener('click', () => switchMainTab(btn.dataset.tab));
+      });
+      switchMainTab(initial);
     }
 
     function initSystemInfoCollapse() {
@@ -1625,9 +1770,8 @@
     }
 
     function startGpuAutoRefresh() {
-      if (gpuAutoRefresh) clearInterval(gpuAutoRefresh);
-      gpuAutoRefresh = null;
-      if (!gpuMonitorActive) return;
+      pauseGpuPolling();
+      if (!gpuMonitorActive || activeMainTab !== 'monitor') return;
       const el = document.getElementById('gpu-auto-refresh');
       if (el && el.checked) {
         gpuAutoRefresh = setInterval(loadGpuStats, 2000);
@@ -1676,6 +1820,7 @@
     (async function init() {
       initSystemInfoCollapse();
       initGpuMonitorCollapse();
+      initMainTabs();
       initFieldHelp();
       showLoading('加载 Profiles...');
       try {
@@ -1791,6 +1936,7 @@
 
         // Populate GGUF dropdown
         const ggufList = data.ggufs || [];
+        ggufWarnings = data.gguf_warnings || {};
         const ggufSel = document.getElementById('gguf-select');
         ggufSel.innerHTML = '';
         ggufSel.disabled = false;
@@ -1799,16 +1945,28 @@
           opt.value = '';
           opt.textContent = '未找到 GGUF 文件';
           ggufSel.appendChild(opt);
+          selectedGguf = null;
         } else {
+          let firstReady = null;
           ggufList.forEach(gguf => {
             const opt = document.createElement('option');
             opt.value = gguf;
-            opt.textContent = gguf.split('\\').pop().split('/').pop();
-            if (selectedGguf === gguf) opt.selected = true;
+            const base = gguf.split('\\').pop().split('/').pop();
+            const warn = ggufWarnings[gguf];
+            if (warn) {
+              opt.textContent = '[分片不全] ' + base;
+              opt.disabled = true;
+              opt.title = warn;
+            } else {
+              opt.textContent = base;
+              if (!firstReady) firstReady = gguf;
+            }
+            if (selectedGguf === gguf && !warn) opt.selected = true;
             ggufSel.appendChild(opt);
           });
-          // Auto-select first
-          selectedGguf = ggufList[0];
+          const keep = selectedGguf && !ggufWarnings[selectedGguf] ? selectedGguf : firstReady;
+          selectedGguf = keep;
+          if (keep) ggufSel.value = keep;
         }
       } catch (e) {
         console.error('加载 Profile 失败:', e);
@@ -1925,7 +2083,7 @@
         max_tokens: readPolicyNumeric('max-tokens-input', 131072, true),
         max_reasoning_tokens: readPolicyNumeric('max-reasoning-tokens-input', 262144, true),
         custom_params_text: (document.getElementById('custom-params-input').value || ''),
-        custom_params_priority: document.getElementById('custom-params-priority').value || 'middle',
+        merge_priority: document.getElementById('merge-priority-select').value || 'api,custom,ui',
       };
       if (policySupportsReasoningEffort()) {
         state.reasoning_effort = document.getElementById('reasoning-effort-select').value;
@@ -1954,11 +2112,29 @@
       document.getElementById('max-tokens-input').value = policy.max_tokens ?? 131072;
       document.getElementById('max-reasoning-tokens-input').value = policy.max_reasoning_tokens ?? 262144;
       document.getElementById('custom-params-input').value = policy.custom_params_text || '';
-      const pr = policy.custom_params_priority || 'middle';
-      const prSel = document.getElementById('custom-params-priority');
-      if (prSel && ['lowest', 'middle', 'highest'].includes(pr)) {
-        prSel.value = pr;
-      }
+      applyMergePriorityToForm(policy);
+    }
+
+    function mergePriorityLabelFromSelect() {
+      const sel = document.getElementById('merge-priority-select');
+      if (!sel || sel.selectedIndex < 0) return '—';
+      return sel.options[sel.selectedIndex].textContent.split('（')[0].trim();
+    }
+
+    function updateMergePriorityPreview(label) {
+      const el = document.getElementById('merge-priority-preview');
+      if (el) el.textContent = '冲突时：' + (label || '—');
+    }
+
+    function applyMergePriorityToForm(policy) {
+      const val = policy.merge_priority || 'api,custom,ui';
+      setSelectValue('merge-priority-select', val, 'api,custom,ui');
+      updateMergePriorityPreview(policy.merge_priority_label || mergePriorityLabelFromSelect());
+    }
+
+    function onMergePriorityChanged() {
+      updateMergePriorityPreview(mergePriorityLabelFromSelect());
+      onPolicyFieldChanged();
     }
 
     function snapshotFromServerPolicy(policy) {
@@ -1975,7 +2151,7 @@
         max_tokens: policy.max_tokens,
         max_reasoning_tokens: policy.max_reasoning_tokens,
         custom_params_text: policy.custom_params_text || '',
-        custom_params_priority: policy.custom_params_priority || 'middle',
+        merge_priority: policy.merge_priority || 'api,custom,ui',
         reasoning_effort: policy.supports_reasoning_effort ? policy.reasoning_effort : undefined,
       };
     }
@@ -1987,7 +2163,7 @@
         'temperature', 'top_p', 'top_k', 'min_p',
         'presence_penalty', 'repetition_penalty',
         'max_tokens', 'max_reasoning_tokens', 'reasoning_effort',
-        'custom_params_text', 'custom_params_priority',
+        'custom_params_text', 'merge_priority',
       ];
       return keys.every(k => a[k] === b[k]);
     }
@@ -2150,6 +2326,10 @@
     async function onStart() {
       if (!selectedProfile) { alert('请选择 Profile'); return; }
       if (!selectedGguf) { alert('请选择 GGUF 模型文件'); return; }
+      if (ggufWarnings[selectedGguf]) {
+        alert('当前 GGUF 不可用：\n' + ggufWarnings[selectedGguf]);
+        return;
+      }
       if (document.getElementById('enable-mmproj').checked && !selectedMmproj) {
         alert('已启用 Vision，请选择 mmproj 文件');
         return;
@@ -2299,9 +2479,11 @@
       apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
 
       setLaunchCommandPanel(data.launch_commands || null);
-      loadLogs();
-      startLogAutoRefresh();
       setLaunchConfigLocked(true);
+      switchMainTab('run');
+      loadLogs();
+      syncLogAutoRefresh();
+      updateMainTabRunIndicator(true);
     }
 
     function updateUIAfterStop() {
@@ -2315,6 +2497,7 @@
       setLaunchCommandPanel(null);
 
       stopLogAutoRefresh();
+      updateMainTabRunIndicator(false);
     }
 
     // ── Status ──
@@ -2326,6 +2509,7 @@
         const port = data.port || document.getElementById('port-input').value;
 
         if (data.running) {
+          updateMainTabRunIndicator(true);
           statusBar.className = 'status running';
           let msg = `运行中 (PID: ${data.pid})`;
           if (data.healthy) msg += ' ✓';
@@ -2365,7 +2549,9 @@
             document.getElementById('port-input').value = port;
           }
           setLaunchConfigLocked(true);
+          syncLogAutoRefresh();
         } else {
+          updateMainTabRunIndicator(false);
           statusBar.className = 'status';
           document.getElementById('status-text').textContent = '未运行';
           document.getElementById('api-url').style.display = 'none';
@@ -2395,6 +2581,7 @@
 
     function startLogAutoRefresh() {
       stopLogAutoRefresh();
+      if (activeMainTab !== 'run') return;
       const el = document.getElementById('log-auto-refresh');
       if (el && el.checked) {
         logAutoRefresh = setInterval(loadLogs, 2000);
@@ -2402,7 +2589,7 @@
     }
 
     function onLogAutoRefreshChange() {
-      startLogAutoRefresh();
+      syncLogAutoRefresh();
     }
 
     function switchLogTab(tab) {

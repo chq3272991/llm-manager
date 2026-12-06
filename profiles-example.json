@@ -90,7 +90,7 @@
     },
     "qwen4-35B": {
       "name": "Qwen4-35B-A3B",
-      "model_dir": "models\\Qwen4-35B-A3B",
+      "model_dir": "models\\Qwen4-35B",
       "default_gguf_patterns": ["*Qwen4*.gguf", "*GGUF*.gguf"],
       "exclude_patterns": ["mmproj", "MTP"],
       "chat": {

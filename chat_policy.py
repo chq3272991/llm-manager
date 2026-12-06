@@ -57,10 +57,20 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "max_tokens": 131072,
     "max_reasoning_tokens": 262144,
     "custom_params_text": "",
-    "custom_params_priority": "middle",
+    # 逗号分隔，从左到右优先级降低（左侧覆盖右侧）：api / ui / custom
+    "merge_priority": "api,custom,ui",
 }
 
-CUSTOM_PARAM_PRIORITIES = ("lowest", "middle", "highest")
+MERGE_SOURCES = ("api", "ui", "custom")
+# (value, label) — value 为「高 → 低」优先级
+MERGE_PRIORITY_PRESETS: Tuple[Tuple[str, str], ...] = (
+    ("api,custom,ui", "API > Custom > UI"),
+    ("api,ui,custom", "API > UI > Custom"),
+    ("custom,api,ui", "Custom > API > UI"),
+    ("custom,ui,api", "Custom > UI > API"),
+    ("ui,api,custom", "UI > API > Custom"),
+    ("ui,custom,api", "UI > Custom > API"),
+)
 
 CTK_BASE_KEYS = ("enable_thinking", "preserve_thinking")
 
@@ -230,8 +240,9 @@ def save_policy(policy: Dict[str, Any], profile_key: str = "") -> Dict[str, Any]
         merged["reasoning_effort"] = normalize_effort(merged.get("reasoning_effort"), key)
     merged["thinking_enabled"] = bool(merged.get("thinking_enabled", True))
     merged["preserve_thinking"] = bool(merged.get("preserve_thinking", True))
-    merged["custom_params_priority"] = _clamp_custom_priority(merged.get("custom_params_priority"))
     merged["custom_params_text"] = str(merged.get("custom_params_text") or "")
+    order = resolve_merge_priority(merged)
+    merged["merge_priority"] = ",".join(order)
     for field in ("temperature", "top_p", "min_p", "presence_penalty", "repetition_penalty"):
         if field in merged and merged[field] is not None:
             merged[field] = float(merged[field])
@@ -250,6 +261,8 @@ def policy_for_api(profile_key: str = "") -> Dict[str, Any]:
     key = profile_key or get_active_profile_key()
     meta = get_profile_chat_meta(key)
     pol = load_policy()
+    order = resolve_merge_priority(pol)
+    pol = {**pol, "merge_priority": ",".join(order)}
     supports = supports_reasoning_effort(key)
     if supports:
         pol["reasoning_effort"] = normalize_effort(pol.get("reasoning_effort"), key)
@@ -260,15 +273,55 @@ def policy_for_api(profile_key: str = "") -> Dict[str, Any]:
         "reasoning_effort_options": list(effort_levels_for_profile(key)),
         "effort_style": meta.get("effort_style", "qwen38"),
         "sampling_presets": SAMPLING_PRESETS,
-        "custom_params_priority_options": list(CUSTOM_PARAM_PRIORITIES),
+        "merge_priority_presets": [
+            {"value": v, "label": label} for v, label in MERGE_PRIORITY_PRESETS
+        ],
+        "merge_priority_label": describe_merge_priority(order),
     }
 
 
-def _clamp_custom_priority(priority: Any) -> str:
-    raw = str(priority or "middle").strip().lower()
-    if raw in CUSTOM_PARAM_PRIORITIES:
-        return raw
-    return "middle"
+def _parse_priority_tuple(raw: str) -> Optional[Tuple[str, str, str]]:
+    parts = [p.strip().lower() for p in str(raw).split(",") if p.strip()]
+    if len(parts) != 3:
+        return None
+    if set(parts) != set(MERGE_SOURCES):
+        return None
+    return parts[0], parts[1], parts[2]
+
+
+def resolve_merge_priority(pol: Dict[str, Any]) -> Tuple[str, str, str]:
+    """Return (api|ui|custom)×3, highest priority first. Migrates legacy policy keys."""
+    explicit = pol.get("merge_priority")
+    if explicit:
+        parsed = _parse_priority_tuple(str(explicit))
+        if parsed:
+            return parsed
+
+    vs_ui = pol.get("custom_priority_vs_ui")
+    vs_api = pol.get("custom_priority_vs_api")
+    if vs_ui is not None and vs_api is not None:
+        ui = str(vs_ui).strip().lower()
+        api = str(vs_api).strip().lower()
+        if ui == "above_ui" and api == "below_api":
+            return _parse_priority_tuple("api,custom,ui") or ("api", "custom", "ui")
+        if ui == "above_ui" and api == "above_api":
+            return _parse_priority_tuple("custom,api,ui") or ("custom", "api", "ui")
+        if ui == "below_ui" and api == "below_api":
+            return _parse_priority_tuple("api,ui,custom") or ("api", "ui", "custom")
+        if ui == "below_ui" and api == "above_api":
+            return _parse_priority_tuple("custom,ui,api") or ("custom", "ui", "api")
+
+    legacy = str(pol.get("custom_params_priority") or "middle").strip().lower()
+    if legacy == "highest":
+        return ("custom", "api", "ui")
+    if legacy == "lowest":
+        return ("api", "ui", "custom")
+    return ("api", "custom", "ui")
+
+
+def describe_merge_priority(order: Tuple[str, ...]) -> str:
+    labels = {"api": "API", "ui": "UI", "custom": "Custom"}
+    return " > ".join(labels.get(x, x) for x in order)
 
 
 def _parse_scalar(value: str) -> Any:
@@ -379,26 +432,6 @@ def _deep_merge(target: Dict[str, Any], patch: Dict[str, Any]) -> None:
             target[k] = deepcopy(v)
 
 
-def _apply_custom_params(
-    out: Dict[str, Any],
-    client: Dict[str, Any],
-    custom: Dict[str, Any],
-    priority: str,
-) -> None:
-    """Merge *custom* into *out* per priority tier (see module doc / UI help)."""
-    if not custom:
-        return
-    pr = _clamp_custom_priority(priority)
-    for path in _flatten_paths(custom):
-        if pr == "highest":
-            _set_by_path(out, path, _get_by_path(custom, path))
-            continue
-        if _path_exists(client, path):
-            continue
-        if pr in ("lowest", "middle"):
-            _set_by_path(out, path, _get_by_path(custom, path))
-
-
 def _get_by_path(obj: Dict[str, Any], path: str) -> Any:
     cur: Any = obj
     for part in path.split("."):
@@ -424,58 +457,36 @@ def _get_field(body: Dict[str, Any], key: str) -> Tuple[Any, bool]:
     return None, False
 
 
-def _apply_standard_ui_policy(
-    out: Dict[str, Any],
-    client: Dict[str, Any],
-    pol: Dict[str, Any],
-    profile_key: str,
-) -> bool:
-    """Apply panel UI defaults (thinking + sampling). Client-provided keys are not overwritten."""
-    ctk_raw = out.get("chat_template_kwargs")
-    ctk: Dict[str, Any] = deepcopy(ctk_raw) if isinstance(ctk_raw, dict) else {}
-
-    enable_val, enable_set = _get_field(client, "enable_thinking")
-    if enable_set:
-        thinking = bool(enable_val)
-    else:
-        thinking = bool(pol.get("thinking_enabled", True))
-        ctk["enable_thinking"] = thinking
-
-    preserve_val, preserve_set = _get_field(client, "preserve_thinking")
-    if not preserve_set:
-        ctk["preserve_thinking"] = bool(pol.get("preserve_thinking", True))
-
-    if supports_reasoning_effort(profile_key):
-        effort_val, effort_set = _get_field(client, "reasoning_effort")
-        if effort_set and str(effort_val).strip().lower() == "off":
-            thinking = False
-            ctk["enable_thinking"] = False
-            ctk.pop("reasoning_effort", None)
-        elif thinking:
-            if not effort_set:
-                ctk["reasoning_effort"] = normalize_effort(pol.get("reasoning_effort", "high"), profile_key)
-        else:
-            ctk.pop("reasoning_effort", None)
-    else:
-        ctk.pop("reasoning_effort", None)
-
+def build_ui_layer(pol: Dict[str, Any], profile_key: str) -> Dict[str, Any]:
+    """Full payload the UI form would apply (independent of client request)."""
+    thinking = bool(pol.get("thinking_enabled", True))
+    layer: Dict[str, Any] = {}
+    ctk: Dict[str, Any] = {
+        "enable_thinking": thinking,
+        "preserve_thinking": bool(pol.get("preserve_thinking", True)),
+    }
+    if supports_reasoning_effort(profile_key) and thinking:
+        ctk["reasoning_effort"] = normalize_effort(pol.get("reasoning_effort", "high"), profile_key)
     if not thinking:
         ctk["enable_thinking"] = False
+    layer["chat_template_kwargs"] = ctk
+    layer.update(effective_sampling(pol, thinking))
+    if pol.get("max_tokens"):
+        layer["max_tokens"] = int(pol["max_tokens"])
+    if thinking and pol.get("max_reasoning_tokens"):
+        layer["max_reasoning_tokens"] = int(pol["max_reasoning_tokens"])
+    return layer
 
-    out["chat_template_kwargs"] = ctk
 
-    samp = effective_sampling(pol, thinking)
-    for sk, val in samp.items():
-        if not _has_key(client, sk):
-            out[sk] = val
-
-    if not _has_key(client, "max_tokens") and pol.get("max_tokens"):
-        out["max_tokens"] = int(pol["max_tokens"])
-
-    if thinking and not _has_key(client, "max_reasoning_tokens") and pol.get("max_reasoning_tokens"):
-        out["max_reasoning_tokens"] = int(pol["max_reasoning_tokens"])
-
-    return thinking
+def _winner_for_path(
+    path: str,
+    layers: Dict[str, Dict[str, Any]],
+    priority_high_first: Tuple[str, ...],
+) -> Optional[str]:
+    for name in priority_high_first:
+        if _path_exists(layers[name], path):
+            return name
+    return None
 
 
 def merge_chat_completion_body(
@@ -483,29 +494,21 @@ def merge_chat_completion_body(
     policy: Optional[Dict[str, Any]] = None,
     profile_key: str = "",
 ) -> Dict[str, Any]:
-    """Merge client body with UI policy and custom ``--key=value`` params.
-
-    Precedence (high → low): **最高** custom → API 客户端 → **中间** custom → UI 表单 → **最低** custom.
-    """
+    """Merge [API] client body, [UI] form policy, [Custom] params by ``merge_priority``."""
     pol = policy if policy is not None else load_policy()
     key = profile_key or get_active_profile_key()
-    client = deepcopy(body)
-    out = deepcopy(body)
+    priority = resolve_merge_priority(pol)
+    apply_low_to_high = list(reversed(priority))
 
-    custom = parse_custom_params_text(str(pol.get("custom_params_text") or ""))
-    priority = _clamp_custom_priority(pol.get("custom_params_priority"))
+    layers: Dict[str, Dict[str, Any]] = {
+        "api": deepcopy(body),
+        "ui": build_ui_layer(pol, key),
+        "custom": parse_custom_params_text(str(pol.get("custom_params_text") or "")),
+    }
 
-    if custom and priority == "lowest":
-        _apply_custom_params(out, client, custom, "lowest")
-
-    _apply_standard_ui_policy(out, client, pol, key)
-
-    if custom and priority == "middle":
-        _apply_custom_params(out, client, custom, "middle")
-
-    if custom and priority == "highest":
-        _apply_custom_params(out, client, custom, "highest")
-
+    out: Dict[str, Any] = {}
+    for name in apply_low_to_high:
+        _deep_merge(out, layers[name])
     return out
 
 
@@ -514,51 +517,29 @@ def summarize_proxy_injections(
     merged: Dict[str, Any],
     profile_key: str = "",
 ) -> List[str]:
-    """List fields filled by the proxy because the client did not provide them."""
+    """Describe merge result vs original request (by merge_priority)."""
     key = profile_key or get_active_profile_key()
-    lines: List[str] = []
-    merged_ctk = merged.get("chat_template_kwargs")
-    if not isinstance(merged_ctk, dict):
-        merged_ctk = {}
-    orig_ctk = original.get("chat_template_kwargs")
-    if not isinstance(orig_ctk, dict):
-        orig_ctk = {}
-
-    for ctk_key in proxy_ctk_keys_for_profile(key):
-        _, client_set = _get_field(original, ctk_key)
-        if client_set:
-            continue
-        if ctk_key == "reasoning_effort":
-            if ctk_key in merged_ctk:
-                lines.append(f"chat_template_kwargs.{ctk_key} = {merged_ctk[ctk_key]!r}")
-            elif ctk_key in orig_ctk:
-                lines.append(f"chat_template_kwargs.{ctk_key} = (removed, thinking off)")
-            else:
-                lines.append(f"chat_template_kwargs.{ctk_key} = (omitted, thinking off)")
-        elif ctk_key in merged_ctk:
-            lines.append(f"chat_template_kwargs.{ctk_key} = {merged_ctk[ctk_key]!r}")
-
-    for samp_key in SAMPLING_BODY_KEYS + ("max_reasoning_tokens",):
-        if _has_key(original, samp_key):
-            continue
-        if _has_key(merged, samp_key):
-            lines.append(f"{samp_key} = {merged[samp_key]!r}")
-
     pol = load_policy()
-    custom = parse_custom_params_text(str(pol.get("custom_params_text") or ""))
-    pr = _clamp_custom_priority(pol.get("custom_params_priority"))
-    for path in _flatten_paths(custom):
+    priority = resolve_merge_priority(pol)
+    layers = {
+        "api": original,
+        "ui": build_ui_layer(pol, key),
+        "custom": parse_custom_params_text(str(pol.get("custom_params_text") or "")),
+    }
+    lines: List[str] = [f"合并优先级: {describe_merge_priority(priority)}"]
+
+    paths: set[str] = set(_flatten_paths(merged)) | set(_flatten_paths(original))
+    for path in sorted(paths):
+        orig_val = _get_by_path(original, path) if _path_exists(original, path) else None
         if not _path_exists(merged, path):
             continue
         merged_val = _get_by_path(merged, path)
-        if merged_val != _get_by_path(custom, path):
+        if orig_val == merged_val:
             continue
-        client_had = _path_exists(original, path)
-        if pr == "highest" or not client_had:
-            tag = "highest" if pr == "highest" and client_had else pr
-            lines.append(f"custom[{tag}] {path} = {merged_val!r}")
+        winner = _winner_for_path(path, layers, priority) or "?"
+        lines.append(f"[{winner}] {path} = {merged_val!r}")
 
-    if not lines:
-        lines.append("(无：本请求策略/采样参数均由客户端提供，代理未补全)")
+    if len(lines) == 1:
+        lines.append("(请求合并后与客户端原 JSON 无差异)")
 
     return lines
