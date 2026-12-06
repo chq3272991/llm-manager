@@ -1092,8 +1092,8 @@
       <div class="api-url-display" id="api-url" style="display:none;"></div>
 
       <div class="launch-cmd-panel" id="launch-cmd-panel" style="display:none;">
-        <h3>本次 llama-server 启动命令</h3>
-        <p class="launch-cmd-hint">与面板当前进程等价的 CMD 一行命令（含 PATH，便于在终端手动复现）。OpenAI API 仍由面板内代理提供，单独运行 llama 时客户端应直连下方 llama 端口（API 端口 +1）。</p>
+        <h3 id="launch-cmd-title">llama-server 启动命令预览</h3>
+        <p class="launch-cmd-hint" id="launch-cmd-hint">按当前表单生成的 CMD 一行命令（含 PATH，便于在终端手动复现）。OpenAI API 仍由面板内代理提供，单独运行 llama 时客户端应直连下方 llama 端口（API 端口 +1）。</p>
         <div class="launch-cmd-toolbar">
           <button type="button" class="btn btn-refresh" id="btn-copy-launch-full" onclick="copyLaunchCommand('full')">复制完整命令</button>
           <button type="button" class="btn btn-refresh" id="btn-copy-launch-llama" onclick="copyLaunchCommand('llama')">仅复制 llama 参数行</button>
@@ -1822,6 +1822,7 @@
       initGpuMonitorCollapse();
       initMainTabs();
       initFieldHelp();
+      initLaunchCommandPreviewTriggers();
       showLoading('加载 Profiles...');
       try {
         const res = await fetch('/api/profiles');
@@ -1974,6 +1975,7 @@
       }
       await loadChatPolicy();
       hideLoading();
+      refreshLaunchCommandPreview();
     }
 
     // ── GGUF selection ──
@@ -2234,6 +2236,7 @@
         el.textContent = '有未保存的修改，请点击「保存策略」';
         el.className = 'policy-save-status dirty';
       }
+      refreshLaunchCommandPreview();
     }
 
     async function loadChatPolicy() {
@@ -2416,9 +2419,70 @@
       return ov;
     }
 
-    function setLaunchCommandPanel(commands) {
+    // ── Launch command preview (before start) ──
+    let previewRequestSeq = 0;
+
+    async function refreshLaunchCommandPreview() {
+      if (launchConfigLocked) return;
+      if (!selectedProfile || !selectedGguf) {
+        setLaunchCommandPanel(null, true);
+        return;
+      }
+      const seq = ++previewRequestSeq;
+      try {
+        const res = await fetch('/api/preview-command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profile_name: selectedProfile,
+            gguf: selectedGguf,
+            overrides: {
+              ...collectOverrides(),
+              ...policySamplingForLlamaOverrides(),
+            },
+          }),
+        });
+        if (!res.ok) {
+          if (seq === previewRequestSeq) setLaunchCommandPanel(null, true);
+          return;
+        }
+        const commands = await res.json();
+        if (seq === previewRequestSeq) setLaunchCommandPanel(commands, true);
+      } catch (e) {
+        if (seq === previewRequestSeq) setLaunchCommandPanel(null, true);
+      }
+    }
+
+    function initLaunchCommandPreviewTriggers() {
+      const ids = [
+        'port-input', 'ctx-select', 'ctx-custom', 'ctk-input', 'ctv-input',
+        'batch-input', 'ubatch-input', 'bind-input', 'api-key-input',
+        'ngl-input', 'parallel-input',
+      ];
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', refreshLaunchCommandPreview);
+      });
+      const ggufSel = document.getElementById('gguf-select');
+      if (ggufSel) {
+        ggufSel.addEventListener('change', refreshLaunchCommandPreview);
+      }
+      const mmprojSel = document.getElementById('mmproj-select');
+      if (mmprojSel) {
+        mmprojSel.addEventListener('change', refreshLaunchCommandPreview);
+      }
+      const mmprojToggle = document.getElementById('enable-mmproj');
+      if (mmprojToggle) {
+        mmprojToggle.addEventListener('change', refreshLaunchCommandPreview);
+      }
+    }
+
+    function setLaunchCommandPanel(commands, isPreview) {
       const panel = document.getElementById('launch-cmd-panel');
       const pre = document.getElementById('launch-cmd-text');
+      const titleEl = document.getElementById('launch-cmd-title');
+      const hintEl = document.getElementById('launch-cmd-hint');
       if (!commands || !commands.full_command) {
         lastLaunchCommands = null;
         panel.style.display = 'none';
@@ -2427,13 +2491,23 @@
       }
       lastLaunchCommands = commands;
       pre.textContent = commands.full_command;
+      if (titleEl) {
+        titleEl.textContent = isPreview
+          ? '启动命令预览（尚未运行）'
+          : '本次 llama-server 启动命令';
+      }
+      if (hintEl) {
+        hintEl.textContent = isPreview
+          ? '按当前表单实时生成，修改参数后自动更新；点击「启动」后实际执行的即为该命令。含 PATH 前缀，可直接在 CMD 中复现。单独运行 llama 时客户端应直连 llama 端口（API 端口 +1）。'
+          : '与面板当前进程等价的 CMD 一行命令（含 PATH，便于在终端手动复现）。OpenAI API 仍由面板内代理提供，单独运行 llama 时客户端应直连下方 llama 端口（API 端口 +1）。';
+      }
       panel.style.display = 'block';
     }
 
     async function copyLaunchCommand(mode) {
       const cmds = lastLaunchCommands;
       if (!cmds) {
-        alert('暂无启动命令，请先成功启动服务');
+        alert('暂无启动命令');
         return;
       }
       const text = mode === 'llama'
@@ -2465,6 +2539,7 @@
 
     // ── UI updates ──
     function updateUIAfterStart(data) {
+      previewRequestSeq++;  // invalidate any in-flight preview so it can't overwrite the real command
       hideLoading();
       document.getElementById('btn-start').disabled = true;
       document.getElementById('btn-stop').disabled = false;
@@ -2478,7 +2553,7 @@
       apiUrl.style.display = 'block';
       apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
 
-      setLaunchCommandPanel(data.launch_commands || null);
+      setLaunchCommandPanel(data.launch_commands || null, false);
       setLaunchConfigLocked(true);
       switchMainTab('run');
       loadLogs();
@@ -2494,7 +2569,7 @@
       statusBar.className = 'status';
       document.getElementById('status-text').textContent = '已停止';
       document.getElementById('api-url').style.display = 'none';
-      setLaunchCommandPanel(null);
+      refreshLaunchCommandPreview();
 
       stopLogAutoRefresh();
       updateMainTabRunIndicator(false);
@@ -2522,7 +2597,7 @@
           const apiUrl = document.getElementById('api-url');
           apiUrl.style.display = 'block';
           apiUrl.textContent = `API: http://127.0.0.1:${port}/v1`;
-          setLaunchCommandPanel(data.launch_commands || null);
+          setLaunchCommandPanel(data.launch_commands || null, false);
 
           // Restore config from /api/config so the form reflects the running state
           try {
@@ -2555,7 +2630,7 @@
           statusBar.className = 'status';
           document.getElementById('status-text').textContent = '未运行';
           document.getElementById('api-url').style.display = 'none';
-          setLaunchCommandPanel(null);
+          refreshLaunchCommandPreview();
           document.getElementById('btn-start').disabled = false;
           document.getElementById('btn-stop').disabled = true;
           setLaunchConfigLocked(false);

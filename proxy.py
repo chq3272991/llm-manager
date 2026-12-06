@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import secrets
 import threading
-from typing import Any, Dict, Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, Optional
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -28,6 +29,16 @@ _lock = threading.Lock()
 _internal_port: int = 18792
 _api_key: str = ""
 _backend_base: str = ""
+
+# Shared upstream client, created inside the proxy event loop (see _create_app).
+# Reusing one client keeps keep-alive connections to llama-server alive instead of
+# re-handshaking on every request.
+_http_client: Optional[httpx.AsyncClient] = None
+
+# Per-route timeouts. Streaming must stay unbounded so long generations are not cut off.
+_TIMEOUT_MODELS = httpx.Timeout(120.0)
+_TIMEOUT_LONG = httpx.Timeout(7200.0)
+_TIMEOUT_UNLIMITED = httpx.Timeout(None)
 
 
 def is_running() -> bool:
@@ -65,8 +76,34 @@ def _forward_headers(request: Request) -> Dict[str, str]:
     return headers
 
 
+def _client() -> httpx.AsyncClient:
+    """Return the shared upstream client created by the app lifespan."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient()
+    return _http_client
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Own the shared client's lifecycle inside the proxy's event loop."""
+    global _http_client
+    _http_client = httpx.AsyncClient()
+    try:
+        yield
+    finally:
+        client, _http_client = _http_client, None
+        if client is not None and not client.is_closed:
+            await client.aclose()
+
+
 def _create_app() -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=_lifespan,
+    )
 
     @app.get("/v1/models")
     async def v1_models(request: Request):
@@ -74,8 +111,11 @@ def _create_app() -> FastAPI:
         if err:
             return err
         url = f"{_backend_base}/v1/models"
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0)) as client:
-            resp = await client.get(url, headers=_forward_headers(request))
+        resp = await _client().get(
+            url,
+            headers=_forward_headers(request),
+            timeout=_TIMEOUT_MODELS,
+        )
         return Response(
             content=resp.content,
             status_code=resp.status_code,
@@ -105,24 +145,28 @@ def _create_app() -> FastAPI:
 
         if stream:
             async def event_stream():
-                async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
-                    async with client.stream(
-                        "POST",
-                        url,
-                        headers=headers,
-                        content=payload,
-                    ) as resp:
-                        if resp.status_code >= 400:
-                            data = await resp.aread()
-                            yield data
-                            return
-                        async for chunk in resp.aiter_bytes():
-                            yield chunk
+                async with _client().stream(
+                    "POST",
+                    url,
+                    headers=headers,
+                    content=payload,
+                    timeout=_TIMEOUT_UNLIMITED,
+                ) as resp:
+                    if resp.status_code >= 400:
+                        data = await resp.aread()
+                        yield data
+                        return
+                    async for chunk in resp.aiter_bytes():
+                        yield chunk
 
             return StreamingResponse(event_stream(), media_type="text/event-stream")
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(7200.0)) as client:
-            resp = await client.post(url, headers=headers, content=payload)
+        resp = await _client().post(
+            url,
+            headers=headers,
+            content=payload,
+            timeout=_TIMEOUT_LONG,
+        )
         return Response(
             content=resp.content,
             status_code=resp.status_code,
@@ -139,13 +183,13 @@ def _create_app() -> FastAPI:
             url = f"{url}?{request.url.query}"
         body = await request.body()
         headers = _forward_headers(request)
-        async with httpx.AsyncClient(timeout=httpx.Timeout(7200.0)) as client:
-            resp = await client.request(
-                request.method,
-                url,
-                headers=headers,
-                content=body if body else None,
-            )
+        resp = await _client().request(
+            request.method,
+            url,
+            headers=headers,
+            content=body if body else None,
+            timeout=_TIMEOUT_LONG,
+        )
         return Response(
             content=resp.content,
             status_code=resp.status_code,

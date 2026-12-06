@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import threading
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,6 +14,43 @@ from typing import Any, Dict, List, Optional, Tuple
 _UI_DIR = Path(__file__).resolve().parent
 _POLICY_PATH = _UI_DIR / "chat-policy.json"
 _PROFILES_PATH = _UI_DIR / "profiles.json"
+
+# ── mtime-keyed JSON read cache ───────────────────────────────────────
+# The proxy hot path reads these files several times per chat request. Caching on
+# (mtime_ns, size) keeps reads off the disk without needing invalidation signals;
+# save_policy() drops its own entry so edits apply immediately.
+_cache_lock = threading.Lock()
+_json_cache: Dict[Path, Tuple[int, int, Any]] = {}
+
+
+def read_json_cached(path: Path) -> Any:
+    """Return parsed JSON from *path*, reusing the cached value when unchanged.
+
+    Raises OSError / json.JSONDecodeError so callers keep their own error handling.
+    Callers must treat the result as read-only; cached values are returned as-is.
+    """
+    stat = path.stat()
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    with _cache_lock:
+        hit = _json_cache.get(path)
+        if hit is not None and (hit[0], hit[1]) == stamp:
+            return hit[2]
+
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    with _cache_lock:
+        _json_cache[path] = (stamp[0], stamp[1], data)
+    return data
+
+
+def invalidate_json_cache(path: Optional[Path] = None) -> None:
+    """Drop one cached file, or every cached file when *path* is omitted."""
+    with _cache_lock:
+        if path is None:
+            _json_cache.clear()
+        else:
+            _json_cache.pop(Path(path), None)
 
 SAMPLING_PRESETS: Dict[str, Dict[str, float]] = {
     "thinking": {
@@ -118,20 +156,22 @@ def get_profile_chat_meta(profile_key: str) -> Dict[str, Any]:
     if not profile_key or not _PROFILES_PATH.is_file():
         return fallback
     try:
-        with open(_PROFILES_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        profile = (data.get("profiles") or {}).get(profile_key) or {}
-        chat = profile.get("chat") if isinstance(profile.get("chat"), dict) else {}
-        legacy = _LEGACY_PROFILE_CHAT.get(profile_key) or {}
-        merged = {**fallback, **legacy, **chat}
-        levels = merged.get("reasoning_effort_levels")
-        if isinstance(levels, list):
-            merged["reasoning_effort_levels"] = tuple(str(x) for x in levels)
-        elif not levels:
-            merged["reasoning_effort_levels"] = ()
-        return merged
+        data = read_json_cached(_PROFILES_PATH)
     except (OSError, json.JSONDecodeError, TypeError):
         return fallback
+    if not isinstance(data, dict):
+        return fallback
+    # Copy before mutating: the cached dict is shared with other readers.
+    profile = dict((data.get("profiles") or {}).get(profile_key) or {})
+    chat = profile.get("chat") if isinstance(profile.get("chat"), dict) else {}
+    legacy = _LEGACY_PROFILE_CHAT.get(profile_key) or {}
+    merged = {**fallback, **legacy, **chat}
+    levels = merged.get("reasoning_effort_levels")
+    if isinstance(levels, list):
+        merged["reasoning_effort_levels"] = tuple(str(x) for x in levels)
+    elif not levels:
+        merged["reasoning_effort_levels"] = ()
+    return merged
 
 
 def supports_reasoning_effort(profile_key: str) -> bool:
@@ -176,15 +216,15 @@ def load_policy() -> Dict[str, Any]:
     if not _POLICY_PATH.exists():
         return deepcopy(DEFAULT_POLICY)
     try:
-        with open(_POLICY_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            return deepcopy(DEFAULT_POLICY)
-        merged = deepcopy(DEFAULT_POLICY)
-        merged.update(data)
-        return merged
+        data = read_json_cached(_POLICY_PATH)
     except (OSError, json.JSONDecodeError):
         return deepcopy(DEFAULT_POLICY)
+    if not isinstance(data, dict):
+        return deepcopy(DEFAULT_POLICY)
+    # Copy so callers can mutate the result without touching the cached dict.
+    merged = deepcopy(DEFAULT_POLICY)
+    merged.update(deepcopy(data))
+    return merged
 
 
 def _clamp_sampling_mode(mode: Any) -> str:
@@ -254,6 +294,9 @@ def save_policy(policy: Dict[str, Any], profile_key: str = "") -> Dict[str, Any]
     with open(_POLICY_PATH, "w", encoding="utf-8") as f:
         json.dump(merged, f, indent=2, ensure_ascii=False)
         f.write("\n")
+    # Drop our own entry: NTFS mtime granularity can be coarse enough that a
+    # rewrite within the same tick would otherwise keep serving the stale copy.
+    invalidate_json_cache(_POLICY_PATH)
     return merged
 
 

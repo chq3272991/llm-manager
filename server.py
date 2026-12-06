@@ -8,6 +8,7 @@ Endpoints:
   GET  /api/chat-policy    – read thinking defaults for API proxy
   POST /api/chat-policy    – save thinking defaults
   POST /api/start          – start llama-server with config
+  POST /api/preview-command – preview llama-server command without starting
   POST /api/stop           – stop llama-server
   GET  /api/logs           – tail logs
   GET  /api/proxy-logs     – tail proxy merged-request log
@@ -22,6 +23,7 @@ import json
 import os
 import sys
 import asyncio
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -43,7 +45,12 @@ _UI_DIR = _HERE  # llm-manager directory
 sys.path.insert(0, str(_UI_DIR))
 import launch as lm  # noqa: E402
 import proxy as api_proxy  # noqa: E402
-from chat_policy import load_policy, save_policy, policy_for_api  # noqa: E402
+from chat_policy import (  # noqa: E402
+    load_policy,
+    read_json_cached,
+    save_policy,
+    policy_for_api,
+)
 import proxy_request_log  # noqa: E402
 import system_info  # noqa: E402
 
@@ -79,8 +86,14 @@ def _load_profiles() -> Dict[str, Any]:
             f"请将 {_PROFILES_EXAMPLE_PATH.name} 复制为 {_PROFILES_PATH.name}，"
             f"再按本机 models 路径与端口等自行修改后重启面板。",
         )
-    with open(_PROFILES_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        data = read_json_cached(_PROFILES_PATH)
+    except json.JSONDecodeError as e:
+        raise HTTPException(503, f"{_PROFILES_PATH.name} 不是合法 JSON: {e}") from e
+    except OSError as e:
+        raise HTTPException(503, f"无法读取 {_PROFILES_PATH.name}: {e}") from e
+    # Callers index into this dict; hand back a copy so no one mutates the cache.
+    return deepcopy(data)
 
 
 def _load_profile(name: str) -> Dict[str, Any]:
@@ -109,7 +122,9 @@ async def _on_shutdown():
 
 async def _wait_llama_healthy(timeout_sec: int = 120) -> tuple[bool, str]:
     for _ in range(timeout_sec):
-        status = lm.get_status()
+        # Always probe live: a cached reading could report False mid-startup and
+        # make a perfectly good start look failed.
+        status = lm.get_status(use_health_cache=False)
         if status.get("healthy"):
             return True, ""
         if not lm.is_running():
@@ -227,6 +242,29 @@ async def api_set_chat_policy(req: ChatPolicyRequest):
     profile_name = data.pop("profile_name", None) or lm._profile_key or ""
     current.update(data)
     return save_policy(current, profile_name)
+
+
+@app.post("/api/preview-command")
+async def api_preview_command(req: StartRequest):
+    """Preview the llama-server command for the current form state, without starting."""
+    profile = _load_profile(req.profile_name)
+    root = str(_ROOT)
+
+    gguf = req.gguf
+    if not gguf:
+        model_dir = profile.get("model_dir", "")
+        patterns = profile.get("default_gguf_patterns", [])
+        exclude = profile.get("exclude_patterns", [])
+        gguf = lm.find_gguf(model_dir, patterns, exclude, root)
+    if not gguf:
+        raise HTTPException(400, "No GGUF found for this profile. Please select one.")
+
+    commands = await asyncio.to_thread(
+        lm.preview_launch_commands, root, profile, gguf, req.overrides
+    )
+    if not commands:
+        raise HTTPException(400, "无法生成预览命令（llama-server 可执行文件或配置缺失）")
+    return commands
 
 
 @app.post("/api/start")

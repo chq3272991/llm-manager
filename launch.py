@@ -18,10 +18,26 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from file_tail import rotate_log, tail_lines
+
 _SPLIT_GGUF_RE = re.compile(
     r"^(?P<prefix>.+)-(?P<idx>\d{5})-of-(?P<total>\d{5})\.gguf$",
     re.IGNORECASE,
 )
+
+# Keep this many rotated llama-server.log.N backups alongside the live log.
+_LOG_ROTATE_KEEP = 2
+
+# Health probe results are shared between the background checker and get_status().
+# The UI polls /api/status every few seconds; without this cache a stalled
+# llama-server would make every status call block for the full probe timeout.
+_HEALTH_CACHE_TTL = 3.0
+_health_lock = threading.Lock()
+_health_cached_ok: bool = False
+_health_cached_at: Optional[float] = None
+
+# llama-server --version spawns an exe and costs ~1s; key on the resolved bin path.
+_build_number_cache: Dict[str, Optional[int]] = {}
 
 # ─────────────────── globals ───────────────────
 _server_process: Optional[subprocess.Popen] = None
@@ -158,8 +174,20 @@ def summarize_llama_failure(n_lines: int = 60) -> str:
 
 
 def read_llama_build_number(bin_path: str) -> Optional[int]:
+    """Build number of the llama-server in *bin_path*, cached per absolute path.
+
+    Spawning the exe to read --version takes about a second, and this runs on
+    every start for Qwen4 profiles, so the result is memoized for the process.
+    """
+    key = os.path.abspath(bin_path) if bin_path else ""
+    if not key:
+        return None
+    if key in _build_number_cache:
+        return _build_number_cache[key]
+
     exe = os.path.join(bin_path, "llama-server.exe")
     if not os.path.isfile(exe):
+        _build_number_cache[key] = None
         return None
     try:
         result = subprocess.run(
@@ -171,9 +199,11 @@ def read_llama_build_number(bin_path: str) -> Optional[int]:
         )
         out = (result.stdout or "") + (result.stderr or "")
         m = re.search(r"build\s+(\d+)", out, re.I)
-        return int(m.group(1)) if m else None
+        build = int(m.group(1)) if m else None
     except Exception:
-        return None
+        build = None
+    _build_number_cache[key] = build
+    return build
 
 
 def profile_requires_qwen4_llama(profile_key: str, profile: Dict[str, Any]) -> bool:
@@ -483,20 +513,44 @@ def path_setup_for_bin(llama_bin: str) -> str:
     return f'export PATH="{llama_bin}:$PATH"'
 
 
+def _commands_from_argv(argv: List[str], llama_bin: str) -> Dict[str, Any]:
+    cmdline = argv_to_cmdline(argv)
+    path_setup = path_setup_for_bin(llama_bin)
+    full = f"{path_setup} && {cmdline}" if path_setup and cmdline else cmdline
+    return {
+        "argv": list(argv),
+        "llama_command": cmdline,
+        "path_command": path_setup,
+        "full_command": full,
+        "llama_bin": llama_bin,
+    }
+
+
 def get_launch_commands() -> Dict[str, Any]:
     """Return last llama-server command used by the panel (empty if not started)."""
     if not _last_argv:
         return {}
-    cmdline = argv_to_cmdline(_last_argv)
-    path_setup = path_setup_for_bin(_last_llama_bin)
-    full = f"{path_setup} && {cmdline}" if path_setup and cmdline else cmdline
-    return {
-        "argv": list(_last_argv),
-        "llama_command": cmdline,
-        "path_command": path_setup,
-        "full_command": full,
-        "llama_bin": _last_llama_bin,
-    }
+    return _commands_from_argv(_last_argv, _last_llama_bin)
+
+
+def preview_launch_commands(
+    root: str,
+    profile: Dict[str, Any],
+    gguf: str,
+    overrides: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build the llama-server command from current form state without starting it.
+
+    Lets the UI show the exact command before the user presses start.
+    Returns an empty dict when the command cannot be built (missing bin/GGUF etc.).
+    """
+    try:
+        argv, llama_bin = build_argv(root, profile, gguf, overrides)
+    except (FileNotFoundError, KeyError, TypeError, ValueError):
+        return {}
+    if not argv:
+        return {}
+    return _commands_from_argv(argv, llama_bin)
 
 
 # ─────────────────── start / stop ───────────────────
@@ -547,15 +601,20 @@ def start(
     os.makedirs(log_dir, exist_ok=True)
     _log_path = os.path.join(log_dir, "llama-server.log")
 
-    # Truncate old log
-    try:
-        with open(_log_path, "w", encoding="utf-8") as f:
-            f.write("")
-    except Exception:
-        pass
+    # Prefer rotating the previous session's log; the child must not inherit a
+    # handle on a file we still need to rename (Windows blocks that). When a
+    # previous llama-server is somehow still holding the file, rotation fails and
+    # we fall back to truncating so startup is not blocked.
+    if not rotate_log(_log_path, keep=_LOG_ROTATE_KEEP):
+        try:
+            with open(_log_path, "w", encoding="utf-8") as f:
+                f.write("")
+        except OSError:
+            pass
 
     _profile = profile
     _profile_key = profile_key or ""
+    _reset_health_cache()
 
     try:
         _log_file_handle = open(_log_path, "w", encoding="utf-8", buffering=1)
@@ -607,6 +666,25 @@ def _health_request(url: str) -> bool:
         return False
 
 
+def _record_health(healthy: bool) -> None:
+    """Store the latest health probe result for get_status() to reuse."""
+    global _health_cached_ok, _health_cached_at
+    with _health_lock:
+        _health_cached_ok = healthy
+        _health_cached_at = time.monotonic()
+
+
+def _cached_health(max_age_sec: float = _HEALTH_CACHE_TTL):
+    """Return (known, healthy) from the cache if fresh enough; else (False, ...)."""
+    with _health_lock:
+        if _health_cached_at is None:
+            return False, False
+        age = time.monotonic() - _health_cached_at
+        if age > max_age_sec:
+            return False, _health_cached_ok
+        return True, _health_cached_ok
+
+
 def _health_checker():
     """Poll llama-server /v1/models every 3 seconds."""
     url = f"http://127.0.0.1:{_internal_port}/v1/models"
@@ -614,7 +692,14 @@ def _health_checker():
         time.sleep(3)
         if not is_running():
             break
-        _health_request(url)
+        _record_health(_health_request(url))
+
+
+def _reset_health_cache() -> None:
+    global _health_cached_ok, _health_cached_at
+    with _health_lock:
+        _health_cached_ok = False
+        _health_cached_at = None
 
 
 def stop() -> Dict[str, Any]:
@@ -624,6 +709,9 @@ def stop() -> Dict[str, Any]:
     pid = _server_pid
     proc_ref = _server_process
     was_running = is_running()
+
+    # Health belongs to the session that is ending; never carry it over.
+    _reset_health_cache()
 
     if not was_running and not pid:
         _server_process = None
@@ -659,13 +747,24 @@ def stop() -> Dict[str, Any]:
         return {"ok": False, "error": str(e)}
 
 
-def get_status() -> Dict[str, Any]:
-    """Return current server status with health check."""
+def get_status(use_health_cache: bool = True) -> Dict[str, Any]:
+    """Return current server status.
+
+    *use_health_cache* reuses the background checker's recent probe so the UI's
+    periodic polling stays responsive even when llama-server is stalled. Callers
+    that gate a state transition on healthiness (e.g. waiting for a start) should
+    pass False to always get a live reading.
+    """
     running = is_running()
     health = False
     if running:
-        url = f"http://127.0.0.1:{_internal_port}/v1/models"
-        health = _health_request(url)
+        known, cached = _cached_health() if use_health_cache else (False, False)
+        if known:
+            health = cached
+        else:
+            url = f"http://127.0.0.1:{_internal_port}/v1/models"
+            health = _health_request(url)
+            _record_health(health)
     out: Dict[str, Any] = {
         "running": running,
         "pid": _server_pid,
@@ -682,9 +781,7 @@ def get_status() -> Dict[str, Any]:
 
 def get_logs(n_lines: int = 200) -> List[str]:
     """Return the last *n_lines* from the log file."""
-    if not _log_path or not os.path.exists(_log_path):
+    if not _log_path:
         return []
     with _log_lock:
-        with open(_log_path, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-        return lines[-n_lines:]
+        return tail_lines(_log_path, n_lines)

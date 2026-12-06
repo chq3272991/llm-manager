@@ -12,12 +12,16 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from chat_policy import summarize_proxy_injections
+from file_tail import log_size, rotate_log, tail_lines
 
 _UI_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(_UI_DIR, "proxy-requests.log")
 _LOG_LOCK = threading.Lock()
 
 _MAX_MESSAGE_CHARS = 30
+# Roll over once the request log passes ~8 MB.
+MAX_LOG_BYTES = 8 * 1024 * 1024
+_ROTATE_KEEP = 2
 
 
 def _timestamp() -> str:
@@ -70,17 +74,16 @@ def append_request(route: str, original_body: Dict[str, Any], final_body: Dict[s
         + "\n\n"
     )
     with _LOG_LOCK:
+        # Rotate before appending so the file never grows without bound.
+        if log_size(LOG_PATH) >= MAX_LOG_BYTES:
+            rotate_log(LOG_PATH, keep=_ROTATE_KEEP)
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(block)
 
 
 def read_tail(n_lines: int = 200) -> list[str]:
-    if not os.path.exists(LOG_PATH):
-        return []
     with _LOG_LOCK:
-        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-    return lines[-n_lines:]
+        return tail_lines(LOG_PATH, n_lines)
 
 
 def mark_session_start() -> None:
