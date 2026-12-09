@@ -781,8 +781,8 @@
             <option value="65536">65536（64K）</option>
             <option value="98304">98304（96K）</option>
             <option value="131072">131072（128K）</option>
-            <option value="163840">163840（160K）</option>
-            <option value="196608">196608（192K）</option>
+            <option value="153600">153600（150K）</option>
+            <option value="184320">184320（180K）</option>
             <option value="204800">204800（200K）</option>
             <option value="262144" selected>262144（256K，Qwen4 长上下文默认）</option>
             <option value="1048576">1048576（1M，Qwen4 原生上限）</option>
@@ -803,7 +803,8 @@
             <option value="65536" selected>65536（64K，默认）</option>
             <option value="98304">98304（96K）</option>
             <option value="131072">131072（128K）</option>
-            <option value="196608">196608（192K）</option>
+            <option value="153600">153600（150K）</option>
+            <option value="184320">184320（180K）</option>
             <option value="204800">204800（200K）</option>
             <option value="262144">262144（256K）</option>
             <option value="custom">自定义…</option>
@@ -821,7 +822,8 @@
             <option value="32768">32768（32K）</option>
             <option value="65536">65536（64K）</option>
             <option value="131072" selected>131072（128K，默认）</option>
-            <option value="196608">196608（192K）</option>
+            <option value="153600">153600（150K）</option>
+            <option value="184320">184320（180K）</option>
             <option value="204800">204800（200K）</option>
             <option value="262144">262144（256K）</option>
             <option value="custom">自定义…</option>
@@ -1243,15 +1245,15 @@
     // ── CTX dropdown helpers ──
     const CTX_PRESETS = [
       '4096', '8192', '12288', '16384', '24576', '32768', '65536',
-      '98304', '131072', '163840', '196608', '204800', '262144', '1048576',
+      '98304', '131072', '153600', '184320', '204800', '262144', '1048576',
     ];
 
     const MAX_OUTPUT_PRESETS = [
-      '8192', '16384', '32768', '65536', '98304', '131072', '196608', '204800', '262144',
+      '8192', '16384', '32768', '65536', '98304', '131072', '153600', '184320', '204800', '262144',
     ];
 
     const MAX_REASONING_PRESETS = [
-      '16384', '32768', '65536', '131072', '196608', '204800', '262144',
+      '16384', '32768', '65536', '131072', '153600', '184320', '204800', '262144',
     ];
 
     const SAMPLING_PRESETS_UI = {
