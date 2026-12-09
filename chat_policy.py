@@ -92,8 +92,8 @@ DEFAULT_POLICY: Dict[str, Any] = {
     "min_p": 0.0,
     "presence_penalty": 0.0,
     "repetition_penalty": 1.0,
-    "max_tokens": 131072,
-    "max_reasoning_tokens": 262144,
+    "max_tokens": 65536,
+    "max_reasoning_tokens": 131072,
     "custom_params_text": "",
     # 逗号分隔，从左到右优先级降低（左侧覆盖右侧）：api / ui / custom
     "merge_priority": "api,custom,ui",
@@ -142,6 +142,29 @@ def get_active_profile_key() -> str:
         return getattr(lm, "_profile_key", "") or ""
     except ImportError:
         return ""
+
+
+def resolve_context_window(profile_key: str = "") -> int:
+    """Effective ``-c`` for policy caps: running server, else profile ``defaults.ctx``."""
+    key = profile_key or get_active_profile_key()
+    try:
+        import launch as lm
+
+        active = lm.get_active_ctx()
+        if active and active > 0:
+            return int(active)
+    except ImportError:
+        pass
+    if key and _PROFILES_PATH.is_file():
+        try:
+            data = read_json_cached(_PROFILES_PATH)
+            prof = (data.get("profiles") or {}).get(key) or {}
+            ctx = (prof.get("defaults") or {}).get("ctx")
+            if ctx is not None:
+                return int(ctx)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+    return 262144
 
 
 def get_profile_chat_meta(profile_key: str) -> Dict[str, Any]:
@@ -306,6 +329,8 @@ def policy_for_api(profile_key: str = "") -> Dict[str, Any]:
     pol = load_policy()
     order = resolve_merge_priority(pol)
     pol = {**pol, "merge_priority": ",".join(order)}
+    ctx_win = resolve_context_window(key)
+    pol = {**pol, "context_window": ctx_win}
     supports = supports_reasoning_effort(key)
     if supports:
         pol["reasoning_effort"] = normalize_effort(pol.get("reasoning_effort"), key)

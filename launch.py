@@ -53,6 +53,8 @@ _profile_key: str = ""  # profiles.json key, e.g. qwen38-27B
 _api_key: str = ""
 _last_argv: List[str] = []
 _last_llama_bin: str = ""
+_active_ctx: int = 0  # last start -c value
+_planned_ctx: int = 0  # last build_argv -c (preview or start)
 
 # Back-compat alias used by server config endpoint
 _port = _public_port
@@ -79,6 +81,59 @@ def resolve_bin_path(root: str, preferred: str = "llama.cpp-bin") -> str:
         if path:
             return path
     return ""
+
+
+def _gguf_name_excluded(name: str, exclude_patterns: List[str]) -> bool:
+    """True if *name* matches any exclude substring (case-insensitive)."""
+    nlow = name.lower()
+    return any(ep.lower() in nlow for ep in exclude_patterns)
+
+
+def is_primary_gguf_entry(path: Path) -> bool:
+    """Split models: only the ``00001-of-N`` shard is passed to ``-m``."""
+    m = _SPLIT_GGUF_RE.match(path.name)
+    if not m:
+        return True
+    return int(m.group("idx")) == 1
+
+
+def resolve_default_profile_key(profiles_data: Dict[str, Any]) -> str:
+    """Pick UI default profile: explicit ``default_profile``, else Qwen4, else first."""
+    profiles = profiles_data.get("profiles") or {}
+    if not profiles:
+        return ""
+    explicit = profiles_data.get("default_profile")
+    if explicit and explicit in profiles:
+        return str(explicit)
+    for key, prof in profiles.items():
+        name = str(prof.get("name", "")).lower()
+        if key.lower().startswith("qwen4") or "qwen4" in name:
+            return key
+    return next(iter(profiles))
+
+
+def parse_ctx_from_argv(argv: List[str]) -> int:
+    """Read ``-c`` / context size from a llama-server argv list."""
+    for i, arg in enumerate(argv):
+        if arg == "-c" and i + 1 < len(argv):
+            try:
+                return int(argv[i + 1])
+            except (TypeError, ValueError):
+                return 0
+    return 0
+
+
+def get_active_ctx() -> int:
+    """Context window (``-c``): running server, else last argv / planned preview."""
+    if is_running() and _active_ctx > 0:
+        return _active_ctx
+    if _active_ctx > 0:
+        return _active_ctx
+    if _planned_ctx > 0:
+        return _planned_ctx
+    if _last_argv:
+        return parse_ctx_from_argv(_last_argv)
+    return 0
 
 
 def missing_gguf_split_shards(gguf_path: str) -> List[str]:
@@ -253,8 +308,9 @@ def find_gguf(
             return None
 
     def _ok(path: Path) -> bool:
-        name = path.name
-        if any(ep in name for ep in exclude_patterns):
+        if _gguf_name_excluded(path.name, exclude_patterns):
+            return False
+        if not is_primary_gguf_entry(path):
             return False
         return describe_gguf_readiness(str(path)) is None
 
@@ -294,11 +350,14 @@ def list_ggufs(
     seen = set()
     unique = []
     for m in results:
-        name = m.name
-        if not any(ep in name for ep in exclude_patterns) and str(m) not in seen:
+        if _gguf_name_excluded(m.name, exclude_patterns):
+            continue
+        if not is_primary_gguf_entry(m):
+            continue
+        if str(m) not in seen:
             seen.add(str(m))
             unique.append(str(m))
-    return unique
+    return sorted(unique, key=lambda p: Path(p).name.lower())
 
 
 def list_mmprojs(
@@ -434,7 +493,7 @@ def build_argv(
 
     device = flags.get("device", "CUDA0")
     parallel = int(ov.get("parallel", defaults.get("parallel", flags.get("parallel", 1))))
-    fit = flags.get("fit", "off")
+    fit = str(ov.get("fit", flags.get("fit", "off")))
     reasoning = flags.get("reasoning")
 
     enable_mmproj = ov.get("enable_mmproj", defaults.get("enable_mmproj", False))
@@ -473,6 +532,26 @@ def build_argv(
         if image_min:
             argv.extend(["--image-min-tokens", str(image_min)])
 
+    engram_offload = ov.get(
+        "enable_engram_offload",
+        defaults.get("enable_engram_offload", False),
+    )
+    if engram_offload:
+        load_mode = ov.get("load_mode") or flags.get("load_mode") or defaults.get("load_mode")
+        if load_mode:
+            argv.extend(["--load-mode", str(load_mode)])
+        lazy_mode = ov.get("lazy_mode") or flags.get("lazy_mode") or defaults.get("lazy_mode")
+        if lazy_mode:
+            argv.extend(["--lazy-mode", str(lazy_mode)])
+        offloads = ov.get("tensor_offload")
+        if offloads is None:
+            offloads = flags.get("tensor_offload") or defaults.get("tensor_offload") or []
+        if isinstance(offloads, str):
+            offloads = [offloads]
+        for spec in offloads:
+            if spec:
+                argv.extend(["-ot", str(spec)])
+
     if reasoning and reasoning != "off":
         argv.extend(["--reasoning", str(reasoning)])
 
@@ -489,6 +568,12 @@ def build_argv(
         "--top-k", str(top_k),
         "--min-p", str(min_p),
     ])
+
+    global _planned_ctx
+    try:
+        _planned_ctx = int(ctx)
+    except (TypeError, ValueError):
+        _planned_ctx = 0
 
     return argv, llama_bin
 
@@ -564,7 +649,7 @@ def start(
     """Start llama-server and return status dict."""
     global _server_process, _server_pid, _log_path, _public_port, _internal_port
     global _proxy_bind, _profile, _profile_key, _api_key, _log_file_handle, _port
-    global _last_argv, _last_llama_bin
+    global _last_argv, _last_llama_bin, _active_ctx
 
     if is_running():
         return {"ok": False, "error": "Already running"}
@@ -576,6 +661,7 @@ def start(
 
     _last_argv = list(argv)
     _last_llama_bin = llama_bin
+    _active_ctx = parse_ctx_from_argv(argv)
 
     if not check_cuda_dll(llama_bin):
         return {"ok": False, "error": "CUDA 12 runtime DLL missing (cudart64_12.dll / cublas64_12.dll / cublasLt64_12.dll)"}
@@ -704,7 +790,7 @@ def _reset_health_cache() -> None:
 
 def stop() -> Dict[str, Any]:
     """Stop the running llama-server process."""
-    global _server_process, _server_pid, _last_argv, _last_llama_bin
+    global _server_process, _server_pid, _last_argv, _last_llama_bin, _active_ctx
 
     pid = _server_pid
     proc_ref = _server_process
@@ -718,6 +804,7 @@ def stop() -> Dict[str, Any]:
         _server_pid = None
         _last_argv = []
         _last_llama_bin = ""
+        _active_ctx = 0
         _close_log_file_handle()
         return {"ok": True}
 
@@ -737,6 +824,7 @@ def stop() -> Dict[str, Any]:
         _server_pid = None
         _last_argv = []
         _last_llama_bin = ""
+        _active_ctx = 0
         return {"ok": True}
     except Exception as e:
         _server_process = None
@@ -744,6 +832,7 @@ def stop() -> Dict[str, Any]:
         _close_log_file_handle()
         _last_argv = []
         _last_llama_bin = ""
+        _active_ctx = 0
         return {"ok": False, "error": str(e)}
 
 

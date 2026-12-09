@@ -1,26 +1,48 @@
 {
+  "default_profile": "qwen4-35B",
   "profiles": {
-    "qwen36-35B": {
-      "name": "Qwen3.6-35B-A3B",
-      "model_dir": "models\\Qwen3.6-35B",
-      "default_gguf_patterns": ["*Qwen3.6-35B-A3B-UD-*.gguf"],
-      "exclude_patterns": ["mmproj", "MTP"],
+    "qwen4-35B": {
+      "name": "Qwen4-35B-A3B",
+      "family": "qwen4",
+      "model_dir": "models\\Qwen4-35B",
+      "default_gguf_patterns": ["*Qwen4*.gguf"],
+      "exclude_patterns": ["mmproj", "mtp", "MTP", "ple"],
       "chat": {
-        "supports_reasoning_effort": false,
-        "preserve_thinking_default": false
+        "supports_reasoning_effort": true,
+        "reasoning_effort_levels": ["low", "high", "xhigh"],
+        "reasoning_effort_default": "high",
+        "effort_style": "qwen4",
+        "preserve_thinking_default": true
+      },
+      "vision": {
+        "mmproj_patterns": ["mmproj*.gguf"],
+        "prefer_mmproj_names": [
+          "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "mmproj-Qwen4-35B-A3B-BF16.gguf",
+          "mmproj-BF16.gguf",
+          "mmproj-Q8_0.gguf"
+        ]
       },
       "defaults": {
         "port": 18791,
         "bind": "0.0.0.0",
-        "ctx": 131072,
+        "ctx": 262144,
+        "ctx_with_vision": 16384,
+        "ctx_long_context": 262144,
+        "default_max_tokens": 65536,
+        "default_max_reasoning_tokens": 131072,
         "cache_type_k": "q8_0",
         "cache_type_v": "q4_0",
+        "cache_type_k_long": "q4_0",
+        "cache_type_v_long": "q4_0",
         "batch_size": 2048,
         "ubatch_size": 512,
         "api_key": "sk-local-qwen38-18791",
         "llama_bin": "llama.cpp-bin",
         "enable_mmproj": false,
-        "n_gpu_layers": "all"
+        "enable_engram_offload": true,
+        "n_gpu_layers": "all",
+        "parallel": 1
       },
       "flags": {
         "n_gpu_layers": "all",
@@ -31,19 +53,26 @@
         "jinja": true,
         "reasoning": "auto",
         "fit": "off",
+        "load_mode": "mmap",
+        "lazy_mode": "on",
+        "tensor_offload": ["per_layer_token_embd=CPU"],
+        "long_context_batch_size": 512,
+        "long_context_ubatch_size": 128,
         "parallel": 1,
         "timeout": 7200,
         "temp": 1.0,
         "top_p": 0.95,
         "top_k": 20,
-        "min_p": 0.0
+        "min_p": 0.0,
+        "image_min_tokens": 1024
       }
     },
     "qwen38-27B": {
       "name": "Qwen3.8-27B",
+      "family": "qwen38",
       "model_dir": "models\\Qwen3.8-27B",
       "default_gguf_patterns": ["*Q4_K_M*.gguf", "*Q4_K_XL*.gguf"],
-      "exclude_patterns": ["mmproj", "MTP"],
+      "exclude_patterns": ["mmproj", "mtp", "MTP"],
       "chat": {
         "supports_reasoning_effort": true,
         "reasoning_effort_levels": ["low", "medium", "xhigh"],
@@ -88,27 +117,20 @@
         "image_min_tokens": 1024
       }
     },
-    "qwen4-35B": {
-      "name": "Qwen4-35B-A3B",
-      "model_dir": "models\\Qwen4-35B",
-      "default_gguf_patterns": ["*Qwen4*.gguf", "*GGUF*.gguf"],
-      "exclude_patterns": ["mmproj", "MTP"],
+    "qwen36-35B": {
+      "name": "Qwen3.6-35B-A3B",
+      "family": "qwen36",
+      "model_dir": "models\\Qwen3.6-35B",
+      "default_gguf_patterns": ["*Qwen3.6-35B-A3B-UD-*.gguf"],
+      "exclude_patterns": ["mmproj", "mtp", "MTP"],
       "chat": {
-        "supports_reasoning_effort": true,
-        "reasoning_effort_levels": ["low", "high", "xhigh"],
-        "reasoning_effort_default": "high",
-        "effort_style": "qwen4",
-        "preserve_thinking_default": true
-      },
-      "vision": {
-        "mmproj_patterns": ["mmproj*.gguf"],
-        "prefer_mmproj_names": ["mmproj-BF16.gguf", "mmproj-F16.gguf"]
+        "supports_reasoning_effort": false,
+        "preserve_thinking_default": false
       },
       "defaults": {
         "port": 18791,
         "bind": "0.0.0.0",
         "ctx": 131072,
-        "ctx_with_vision": 16384,
         "cache_type_k": "q8_0",
         "cache_type_v": "q4_0",
         "batch_size": 2048,
@@ -116,8 +138,7 @@
         "api_key": "sk-local-qwen38-18791",
         "llama_bin": "llama.cpp-bin",
         "enable_mmproj": false,
-        "n_gpu_layers": "all",
-        "parallel": 1
+        "n_gpu_layers": "all"
       },
       "flags": {
         "n_gpu_layers": "all",
@@ -133,8 +154,7 @@
         "temp": 1.0,
         "top_p": 0.95,
         "top_k": 20,
-        "min_p": 0.0,
-        "image_min_tokens": 1024
+        "min_p": 0.0
       }
     }
   }

@@ -156,9 +156,10 @@ async def api_system_info():
     preferred = "llama.cpp-bin"
     try:
         data = _load_profiles()
-        first = next(iter(data.get("profiles", {}).values()), None)
-        if first:
-            preferred = str(first.get("defaults", {}).get("llama_bin", preferred))
+        key = lm.resolve_default_profile_key(data)
+        prof = (data.get("profiles") or {}).get(key) if key else None
+        if prof:
+            preferred = str(prof.get("defaults", {}).get("llama_bin", preferred))
     except OSError:
         pass
     return await asyncio.to_thread(system_info.collect, str(_ROOT), preferred)
@@ -181,8 +182,12 @@ async def api_list_profiles():
             "name": key,
             "display": prof.get("name", key),
             "model_dir": prof.get("model_dir", ""),
+            "family": prof.get("family", ""),
         })
-    return result
+    return {
+        "default_profile": lm.resolve_default_profile_key(data),
+        "profiles": result,
+    }
 
 
 @app.get("/api/profiles/{profile_name}")
@@ -201,8 +206,12 @@ async def api_get_profile(profile_name: str):
     if not ggufs:
         model_full = os.path.join(root, model_dir)
         if os.path.isdir(model_full):
-            ggufs = [str(g) for g in Path(model_full).glob("*.gguf")
-                     if not any(ep in g.name for ep in exclude)]
+            ggufs = [
+                str(g)
+                for g in Path(model_full).glob("*.gguf")
+                if not lm._gguf_name_excluded(g.name, exclude)
+                and lm.is_primary_gguf_entry(g)
+            ]
 
     vision = profile.get("vision") or {}
     mmprojs = lm.list_mmprojs(
@@ -368,10 +377,18 @@ async def api_proxy_logs(n: int = 500):
 @app.get("/api/config")
 async def api_config():
     """Return current active config (last used profile + port)."""
+    ctx = lm.get_active_ctx()
+    if ctx <= 0 and lm._profile:
+        defaults = lm._profile.get("defaults") or {}
+        try:
+            ctx = int(defaults.get("ctx") or 0)
+        except (TypeError, ValueError):
+            ctx = 0
     return {
         "port": lm._public_port,
         "internal_port": lm._internal_port,
         "profile_name": lm._profile.get("name", ""),
         "profile_key": lm._profile_key,
         "proxy_bind": lm._proxy_bind,
+        "ctx": ctx,
     }

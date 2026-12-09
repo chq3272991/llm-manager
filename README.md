@@ -1,6 +1,6 @@
 # llm-manager — 本地大模型 Web 控制面板
 
-本地大语言模型（如 Qwen3.8-27B、Qwen3.6-35B）的 Web 控制面板，提供可视化的模型管理和对话功能。
+本地大语言模型（**主推 Qwen4-35B-A3B**，亦兼容 Qwen3.8-27B、Qwen3.6-35B）的 Web 控制面板，提供可视化的模型管理与 llama-server 启动参数配置。
 
 ## 项目结构
 
@@ -9,6 +9,7 @@
 ```
 local-llm/                 # 工作根目录（_ROOT）
 ├── models/                # GGUF 权重（需自行下载，不入库）
+│   ├── Qwen4-35B/         # Qwen4 主模型 + mmproj（识图需单独下载）
 │   ├── Qwen3.8-27B/
 │   └── Qwen3.6-35B/
 ├── llama.cpp-bin/         # 预编译 llama-server + CUDA 12 DLL（需自行准备）
@@ -99,9 +100,9 @@ python -m server
 
 ## 功能说明
 
-1. **选择 Profile**：下拉选择 Qwen3.6-35B / Qwen3.8-27B 预设
-2. **选择 GGUF**：自动扫描对应 models 目录下的模型文件
-3. **调整参数**：对外 API 端口（默认 18791）、上下文、KV Cache、Batch、ngl、可选 Vision + mmproj 等
+1. **选择 Profile**：默认 **Qwen4-35B-A3B**（`profiles.json` 中 `default_profile` 可改），亦可切换 Qwen3.8 / Qwen3.6
+2. **选择 GGUF**：自动扫描 models 目录（分片模型仅列出 `00001-of-N` 入口文件；排除 mmproj / mtp / ple）
+3. **调整参数**：Qwen4 默认 **`-c 262144`（256K）**；可勾选 **Engram 卸载** 省显存；**CTX / KV / Batch** 在表单中自行调整。**识图**须 **Vision + `--mmproj`**，并视显存降低 CTX
 4. **对话策略**：代理补全 `chat_template_kwargs` 与采样/输出上限（对齐 [Qwen4 模型卡](https://huggingface.co/Qwen/Qwen4-35B-A3B) Thinking / Non-thinking 预设）。**Qwen3.6**：无 `reasoning_effort`；**Qwen3.8**：low/medium/xhigh；**Qwen4**：low/high/xhigh
 5. **启动/停止**：拉起 llama-server（本机端口+1，如 18792）与 API 代理（对外端口）
 6. **实时日志**：Tab 切换 llama-server / 代理请求参数
@@ -122,9 +123,11 @@ python -m server
 
 ```json
 {
+  "default_profile": "qwen4-35B",
   "profiles": {
     "new-model": {
       "name": "New Model Display Name",
+      "family": "qwen4",
       "model_dir": "models\\NewModel",
       "llama_bin": "llama.cpp-bin",
       "default_gguf_patterns": ["*GGUF*.gguf"],
@@ -165,5 +168,7 @@ python run.py  # 或其他 hf download 命令
 ## 参考链接
 
 - [llama.cpp 官方仓库](https://github.com/ggml-org/llama.cpp)
+- [Qwen4-35B-A3B GGUF（含 mmproj）](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF)
+- [Qwen4-35B-A3B 模型卡](https://huggingface.co/Qwen/Qwen4-35B-A3B)
 - [Unsloth GGUF 模型](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF)
 - [Qwen3.8-27B 模型](https://huggingface.co/Qwen/Qwen3.8-27B)

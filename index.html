@@ -125,12 +125,14 @@
       background: var(--green);
       color: #fff;
     }
-    .vision-block {
+    .vision-block,
+    .long-context-block {
       margin-top: 12px;
       padding-top: 12px;
       border-top: 1px solid var(--border);
     }
-    .vision-block label.checkbox-row {
+    .vision-block label.checkbox-row,
+    .long-context-block label.checkbox-row {
       display: flex;
       align-items: center;
       gap: 8px;
@@ -138,7 +140,8 @@
       color: var(--text);
       font-size: 0.9rem;
     }
-    .vision-block input[type="checkbox"] {
+    .vision-block input[type="checkbox"],
+    .long-context-block input[type="checkbox"] {
       width: auto;
       accent-color: var(--green);
     }
@@ -723,7 +726,7 @@
             <span class="label-text">Profile</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="Profile 说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip">选择模型预设（如 Qwen3.6-35B、Qwen3.8-27B）。会加载该预设的默认端口、上下文、KV Cache、Batch 等启动参数，并决定扫描哪个 models 目录。</span>
+              <span class="help-popover" role="tooltip">选择模型预设（默认 <strong>Qwen4-35B-A3B</strong>，亦支持 Qwen3.8 / Qwen3.6）。会加载该预设的默认端口、上下文、KV Cache、Batch、Vision / mmproj 等启动参数，并决定扫描哪个 models 目录。</span>
             </span>
           </label>
           <select id="profile-select" onchange="onProfileChanged()">
@@ -765,7 +768,7 @@
             <span class="label-text">上下文长度 (CTX)</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="CTX 说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip"><code>-c</code>：KV 缓存可容纳的最大 token 数。越大占显存越多；OOM 时优先减小 CTX 或 KV 量化类型。</span>
+              <span class="help-popover" role="tooltip"><code>-c</code>：KV 缓存槽位数。Qwen4 预设默认 <strong>256K（262144）</strong>，需配合 Engram 卸载 + KV q4_0；24GB 可能需用 <code>--fit on</code> 或降到 128K。Vision 建议 16K～32K。OOM 时降 CTX、双 q4_0、减小 Batch。</span>
             </span>
           </label>
           <select id="ctx-select" onchange="onCtxSelectChange()">
@@ -773,17 +776,57 @@
             <option value="8192">8192（8K，省显存 / Vision 常用）</option>
             <option value="12288">12288（12K）</option>
             <option value="16384">16384（16K）</option>
-            <option value="32768">32768（32K）</option>
+            <option value="24576">24576（24K，Vision + 24GB 可试）</option>
+            <option value="32768">32768（32K，24GB 文本常用）</option>
             <option value="65536">65536（64K）</option>
             <option value="98304">98304（96K）</option>
-            <option value="131072" selected>131072（128K）</option>
+            <option value="131072">131072（128K）</option>
             <option value="163840">163840（160K）</option>
             <option value="196608">196608（192K）</option>
-            <option value="262144">262144（262K，Qwen3.8 原生上限）</option>
+            <option value="204800">204800（200K）</option>
+            <option value="262144" selected>262144（256K，Qwen4 长上下文默认）</option>
             <option value="1048576">1048576（1M，Qwen4 原生上限）</option>
             <option value="custom">自定义…</option>
           </select>
-          <input type="number" id="ctx-custom" value="131072" min="512" step="512" style="display:none;margin-top:8px;" aria-label="自定义上下文长度">
+          <input type="number" id="ctx-custom" value="262144" min="512" step="512" style="display:none;margin-top:8px;" aria-label="自定义上下文长度">
+          <label for="max-output-tokens-select" class="label-with-help" style="margin-top:10px;">
+            <span class="label-text">最大输出 token 数 (max_tokens)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="max_tokens 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">经 API 代理注入：客户端未传 <code>max_tokens</code> 时，单次回复最多生成的 token 数（默认 64K）。与上方 <code>-c</code> 上下文窗独立，且应小于「提示 + 输出」总占用。</span>
+            </span>
+          </label>
+          <select id="max-output-tokens-select" onchange="onMaxOutputTokensSelectChange()">
+            <option value="8192">8192（8K）</option>
+            <option value="16384">16384（16K）</option>
+            <option value="32768">32768（32K）</option>
+            <option value="65536" selected>65536（64K，默认）</option>
+            <option value="98304">98304（96K）</option>
+            <option value="131072">131072（128K）</option>
+            <option value="196608">196608（192K）</option>
+            <option value="204800">204800（200K）</option>
+            <option value="262144">262144（256K）</option>
+            <option value="custom">自定义…</option>
+          </select>
+          <input type="number" id="max-output-tokens-custom" value="65536" min="1" step="1024" style="display:none;margin-top:8px;" aria-label="自定义 max_tokens" onchange="onMaxOutputTokensChanged()">
+          <label for="max-reasoning-tokens-select" class="label-with-help" style="margin-top:10px;">
+            <span class="label-text">最大思考 token 数 (max_reasoning_tokens)</span>
+            <span class="help-wrap">
+              <button type="button" class="help-btn" aria-label="max_reasoning_tokens 说明" aria-expanded="false">?</button>
+              <span class="help-popover" role="tooltip">经 API 代理注入：仅在<strong>对话策略里启用 Thinking</strong> 且客户端未传时生效（默认 128K）。限制思考链长度，与 <code>max_tokens</code>、<code>-c</code> 一并计入上下文。本地 llama 若无效可试自定义参数 <code>reasoning_budget_tokens</code>。</span>
+            </span>
+          </label>
+          <select id="max-reasoning-tokens-select" onchange="onMaxReasoningTokensSelectChange()">
+            <option value="16384">16384（16K）</option>
+            <option value="32768">32768（32K）</option>
+            <option value="65536">65536（64K）</option>
+            <option value="131072" selected>131072（128K，默认）</option>
+            <option value="196608">196608（192K）</option>
+            <option value="204800">204800（200K）</option>
+            <option value="262144">262144（256K）</option>
+            <option value="custom">自定义…</option>
+          </select>
+          <input type="number" id="max-reasoning-tokens-custom" value="131072" min="1" step="1024" style="display:none;margin-top:8px;" aria-label="自定义 max_reasoning_tokens" onchange="onMaxReasoningTokensChanged()">
         </div>
       </div>
       <div class="row" style="margin-top:10px;">
@@ -792,7 +835,7 @@
             <span class="label-text">KV Cache Type K</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="KV K 说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip"><code>--cache-type-k</code>：注意力 K 缓存量化。Qwen3.6 预设常用 q8_0，Qwen3.8 常用 q4_0。</span>
+              <span class="help-popover" role="tooltip"><code>--cache-type-k</code>：注意力 K 缓存量化。Qwen4 / Qwen3.8 预设常用 q8_0；显存紧张时可试 q4_0。</span>
             </span>
           </label>
           <select id="ctk-input">
@@ -892,13 +935,23 @@
           <input type="number" id="parallel-input" value="1" min="1" step="1">
         </div>
       </div>
+      <div class="long-context-block" id="long-context-block" style="display:none;">
+        <label class="checkbox-row">
+          <input type="checkbox" id="enable-engram-offload" checked onchange="refreshLaunchCommandPreview()">
+          <span class="label-text">Unsloth Engram 卸载（省显存以拉长 CTX）</span>
+          <span class="help-wrap help-popover-up">
+            <button type="button" class="help-btn" aria-label="Engram 卸载说明" aria-expanded="false">?</button>
+            <span class="help-popover" role="tooltip">Qwen4 第二分片为 engram 表。勾选后追加 <code>--load-mode mmap</code>、<code>--lazy-mode on</code>、<code>-ot per_layer_token_embd=CPU</code>，把 engram 放 CPU/按需 mmap，便于在固定 <code>-c</code> 下节省显存。</span>
+          </span>
+        </label>
+      </div>
       <div class="vision-block" id="vision-block" style="display:none;">
         <label class="checkbox-row">
           <input type="checkbox" id="enable-mmproj" onchange="onVisionToggle()">
           <span class="label-text">启用 Vision（多模态 / mmproj，识图）</span>
           <span class="help-wrap help-popover-up">
             <button type="button" class="help-btn" aria-label="Vision 说明" aria-expanded="false">?</button>
-            <span class="help-popover" role="tooltip">需与 Qwen3.8 主模型同目录的 mmproj 文件（如 mmproj-BF16.gguf）。若显存紧张，可自行将 CTX 降到 8192～16384。</span>
+            <span class="help-popover" role="tooltip">Qwen4 识图需单独下载 mmproj（如 <code>mmproj-BF16.gguf</code>）并与主 GGUF 同目录。勾选后仅追加 <code>--mmproj</code>，不会修改 CTX。</span>
           </span>
         </label>
         <div class="row" style="margin-top:10px;">
@@ -907,12 +960,13 @@
               <span class="label-text">mmproj 文件</span>
               <span class="help-wrap">
                 <button type="button" class="help-btn" aria-label="mmproj 说明" aria-expanded="false">?</button>
-                <span class="help-popover" role="tooltip"><code>--mmproj</code>：与 Qwen3.8 主 GGUF 同目录；启用后客户端可发送图片。与主模型版本需匹配。</span>
+                <span class="help-popover" role="tooltip"><code>--mmproj</code>：视觉投影器，与主 GGUF 同目录；Qwen4 可从 <a href="https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF" target="_blank" rel="noopener">ggml-org/Qwen4-35B-A3B-GGUF</a> 下载。未找到文件时客户端发图会报 500。</span>
               </span>
             </label>
             <select id="mmproj-select" disabled>
               <option value="">-- 未找到 mmproj --</option>
             </select>
+            <p class="vision-mmproj-hint" id="vision-mmproj-hint" style="display:none;margin-top:8px;font-size:0.82rem;color:var(--muted);line-height:1.45;"></p>
           </div>
         </div>
       </div>
@@ -1006,20 +1060,20 @@
             <span class="label-text">max_tokens 默认</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="max_tokens 说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip">客户端未传 <code>max_tokens</code> 时代理注入。Qwen4 建议最终回答上限约 131072。</span>
+              <span class="help-popover" role="tooltip">与「启动参数」中 CTX 旁的 <strong>最大输出 token 数</strong> 同步；保存对话策略时一并写入。</span>
             </span>
           </label>
-          <input type="number" id="max-tokens-input" step="1024" value="131072" onchange="onPolicyFieldChanged()">
+          <input type="number" id="max-tokens-input" step="1024" value="65536" readonly title="请在「模型与启动」页的 CTX 旁修改">
         </div>
         <div class="col">
           <label for="max-reasoning-tokens-input" class="label-with-help">
             <span class="label-text">max_reasoning_tokens 默认</span>
             <span class="help-wrap">
               <button type="button" class="help-btn" aria-label="max_reasoning 说明" aria-expanded="false">?</button>
-              <span class="help-popover" role="tooltip">Thinking 开启且客户端未传时注入。Qwen4 建议约 262144（需后端支持该字段）。</span>
+              <span class="help-popover" role="tooltip">与「启动参数」中 CTX 旁的<strong>最大思考 token 数</strong>同步；仅 Thinking 开启时由代理注入。</span>
             </span>
           </label>
-          <input type="number" id="max-reasoning-tokens-input" step="1024" value="262144" onchange="onPolicyFieldChanged()">
+          <input type="number" id="max-reasoning-tokens-input" step="1024" value="131072" readonly title="请在「模型与启动」页的 CTX 旁修改">
         </div>
       </div>
       <div class="row" style="margin-top:10px;">
@@ -1143,6 +1197,8 @@
     let selectedGguf = null;
     let ggufWarnings = {};
     let selectedMmproj = null;
+    let profileList = [];
+    let defaultProfileKey = '';
     let logAutoRefresh = null;
     let statusAutoRefresh = null;
     let activeLogTab = 'server';
@@ -1176,14 +1232,26 @@
 
     const LAUNCH_FORM_FIELD_IDS = [
       'profile-select', 'gguf-select', 'port-input', 'ctx-select', 'ctx-custom',
+      'max-output-tokens-select', 'max-output-tokens-custom',
+      'max-reasoning-tokens-select', 'max-reasoning-tokens-custom',
       'ctk-input', 'ctv-input', 'batch-input', 'ubatch-input', 'bind-input',
-      'api-key-input', 'ngl-input', 'parallel-input', 'enable-mmproj', 'mmproj-select',
+      'api-key-input', 'ngl-input', 'parallel-input',
+      'enable-engram-offload',
+      'enable-mmproj', 'mmproj-select',
     ];
 
     // ── CTX dropdown helpers ──
     const CTX_PRESETS = [
-      '4096', '8192', '12288', '16384', '32768', '65536',
-      '98304', '131072', '163840', '196608', '262144', '1048576',
+      '4096', '8192', '12288', '16384', '24576', '32768', '65536',
+      '98304', '131072', '163840', '196608', '204800', '262144', '1048576',
+    ];
+
+    const MAX_OUTPUT_PRESETS = [
+      '8192', '16384', '32768', '65536', '98304', '131072', '196608', '204800', '262144',
+    ];
+
+    const MAX_REASONING_PRESETS = [
+      '16384', '32768', '65536', '131072', '196608', '204800', '262144',
     ];
 
     const SAMPLING_PRESETS_UI = {
@@ -1224,6 +1292,133 @@
         return parseInt(document.getElementById('ctx-custom').value, 10) || 131072;
       }
       return parseInt(sel.value, 10) || 131072;
+    }
+
+    function setTokenPresetValue(presets, selectId, customId, num, fallback) {
+      const n = parseInt(num, 10) || fallback;
+      const sel = document.getElementById(selectId);
+      const custom = document.getElementById(customId);
+      if (!sel || !custom) return;
+      const key = String(n);
+      if (presets.includes(key)) {
+        sel.value = key;
+        custom.style.display = 'none';
+      } else {
+        sel.value = 'custom';
+        custom.value = n;
+        custom.style.display = 'block';
+      }
+    }
+
+    function getTokenPresetValue(selectId, customId, fallback) {
+      const sel = document.getElementById(selectId);
+      if (!sel) return fallback;
+      if (sel.value === 'custom') {
+        return parseInt(document.getElementById(customId).value, 10) || fallback;
+      }
+      return parseInt(sel.value, 10) || fallback;
+    }
+
+    function handleTokenPresetSelectChange(selectId, customId, callback) {
+      const sel = document.getElementById(selectId);
+      const custom = document.getElementById(customId);
+      if (sel && sel.value === 'custom') {
+        if (custom) {
+          custom.style.display = 'block';
+          custom.focus();
+        }
+      } else if (custom) {
+        custom.style.display = 'none';
+      }
+      callback();
+    }
+
+    function setMaxOutputTokensValue(num) {
+      setTokenPresetValue(
+        MAX_OUTPUT_PRESETS,
+        'max-output-tokens-select',
+        'max-output-tokens-custom',
+        num,
+        65536,
+      );
+    }
+
+    function setMaxReasoningTokensValue(num) {
+      setTokenPresetValue(
+        MAX_REASONING_PRESETS,
+        'max-reasoning-tokens-select',
+        'max-reasoning-tokens-custom',
+        num,
+        131072,
+      );
+    }
+
+    function syncMaxOutputTokensMirror() {
+      const mt = document.getElementById('max-tokens-input');
+      if (mt) mt.value = getMaxOutputTokensValue();
+    }
+
+    function syncMaxReasoningTokensMirror() {
+      const mr = document.getElementById('max-reasoning-tokens-input');
+      if (mr) mr.value = getMaxReasoningTokensValue();
+    }
+
+    function updateMaxReasoningTokensFieldState() {
+      const thinking = document.getElementById('thinking-enabled');
+      const on = thinking ? thinking.checked : true;
+      const title = on ? '' : '请先在「对话策略」中启用 Thinking';
+      ['max-reasoning-tokens-select', 'max-reasoning-tokens-custom'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.disabled = !on;
+        el.title = title;
+      });
+    }
+
+    async function persistPolicyQuiet() {
+      const body = getPolicyFormState();
+      if (document.getElementById('reasoning-effort-block').style.display === 'none') {
+        delete body.reasoning_effort;
+      }
+      if (selectedProfile) body.profile_name = selectedProfile;
+      try {
+        const res = await fetch('/api/chat-policy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) savedPolicySnapshot = getPolicyFormState();
+      } catch (_) { /* ignore */ }
+    }
+
+    function onMaxOutputTokensSelectChange() {
+      handleTokenPresetSelectChange(
+        'max-output-tokens-select', 'max-output-tokens-custom', onMaxOutputTokensChanged);
+    }
+
+    function onMaxReasoningTokensSelectChange() {
+      handleTokenPresetSelectChange(
+        'max-reasoning-tokens-select', 'max-reasoning-tokens-custom', onMaxReasoningTokensChanged);
+    }
+
+    function onMaxOutputTokensChanged() {
+      syncMaxOutputTokensMirror();
+      onPolicyFieldChanged();
+      persistPolicyQuiet();
+    }
+
+    function onMaxReasoningTokensChanged() {
+      syncMaxReasoningTokensMirror();
+      onPolicyFieldChanged();
+      persistPolicyQuiet();
+    }
+
+    function getMaxOutputTokensValue() {
+      return getTokenPresetValue('max-output-tokens-select', 'max-output-tokens-custom', 65536);
+    }
+
+    function getMaxReasoningTokensValue() {
+      return getTokenPresetValue('max-reasoning-tokens-select', 'max-reasoning-tokens-custom', 131072);
     }
 
     function onCtxSelectChange() {
@@ -1594,7 +1789,9 @@
       const ngpu = (document.getElementById('ngl-input').value || 'all').trim();
       const para = document.getElementById('parallel-input').value || 1;
       
-      return `model:${gguf}|ctx:${ctx}|kt_${ctk}|vt_${ctv}|batch:${batch}|ubatch:${ubatch}|ngpu:${ngpu}|para:${para}`;
+      const engram = document.getElementById('enable-engram-offload')?.checked ? '1' : '0';
+      const mm = document.getElementById('enable-mmproj')?.checked ? '1' : '0';
+      return `model:${gguf}|ctx:${ctx}|kt_${ctk}|vt_${ctv}|batch:${batch}|ubatch:${ubatch}|ngpu:${ngpu}|para:${para}|engram:${engram}|vis:${mm}`;
     }
 
     function recordGpuPeak(data) {
@@ -1827,15 +2024,29 @@
       try {
         const res = await fetch('/api/profiles');
         if (!res.ok) throw new Error(await res.text());
-        profiles = await res.json();
-        populateProfileSelect(profiles);
+        const payload = await res.json();
+        if (Array.isArray(payload)) {
+          profileList = payload;
+          defaultProfileKey = profileList.find(p => /^qwen4/i.test(p.name))?.name || profileList[0]?.name || '';
+        } else {
+          profileList = payload.profiles || [];
+          defaultProfileKey = payload.default_profile || profileList[0]?.name || '';
+        }
+        profiles = profileList;
+        populateProfileSelect(profileList);
+        if (defaultProfileKey) {
+          const sel = document.getElementById('profile-select');
+          sel.value = defaultProfileKey;
+          await onProfileChanged();
+        } else {
+          try {
+            await loadChatPolicy();
+          } catch (e) {
+            console.warn('加载对话策略失败:', e);
+          }
+        }
       } catch (e) {
         alert('加载 Profiles 失败: ' + e.message);
-      }
-      try {
-        await loadChatPolicy();
-      } catch (e) {
-        console.warn('加载对话策略失败:', e);
       }
       hideLoading();
       refreshStatus();
@@ -1859,7 +2070,6 @@
       const name = sel.value;
       selectedProfile = name;
       selectedGguf = null;
-
       // Reset GGUF dropdown
       document.getElementById('gguf-select').innerHTML = '<option value="">-- 加载 Profile 后显示 --</option>';
       document.getElementById('gguf-select').disabled = true;
@@ -1878,7 +2088,14 @@
         document.getElementById('parallel-input').value = 1;
         setCtxValue(131072);
         document.getElementById('vision-block').style.display = 'none';
+        document.getElementById('long-context-block').style.display = 'none';
         document.getElementById('enable-mmproj').checked = false;
+        document.getElementById('enable-engram-offload').checked = false;
+        setMaxOutputTokensValue(65536);
+        setMaxReasoningTokensValue(131072);
+        syncMaxOutputTokensMirror();
+        syncMaxReasoningTokensMirror();
+        updateMaxReasoningTokensFieldState();
         hideLoading();
         return;
       }
@@ -1897,7 +2114,14 @@
         // Load defaults into form
         const d = data.profile.defaults;
         document.getElementById('port-input').value = d.port || 18791;
-        setCtxValue(d.ctx || 131072);
+        setCtxValue(d.ctx || 262144);
+        const maxOut = d.default_max_tokens != null ? d.default_max_tokens : 65536;
+        const maxReason = d.default_max_reasoning_tokens != null ? d.default_max_reasoning_tokens : 131072;
+        setMaxOutputTokensValue(maxOut);
+        setMaxReasoningTokensValue(maxReason);
+        syncMaxOutputTokensMirror();
+        syncMaxReasoningTokensMirror();
+        updateMaxReasoningTokensFieldState();
         setSelectValue('ctk-input', d.cache_type_k, 'q8_0');
         setSelectValue('ctv-input', d.cache_type_v, 'q4_0');
         document.getElementById('batch-input').value = d.batch_size || 2048;
@@ -1909,29 +2133,53 @@
         document.getElementById('parallel-input').value =
           d.parallel != null ? d.parallel : (flags.parallel != null ? flags.parallel : 1);
 
+        const longBlock = document.getElementById('long-context-block');
+        const showLongCtx = (data.profile.family === 'qwen4')
+          || !!(flags.load_mode || flags.lazy_mode || (flags.tensor_offload && flags.tensor_offload.length));
+        if (longBlock) longBlock.style.display = showLongCtx ? 'block' : 'none';
+        document.getElementById('enable-engram-offload').checked =
+          d.enable_engram_offload != null ? !!d.enable_engram_offload : showLongCtx;
+
         document.getElementById('enable-mmproj').checked = !!d.enable_mmproj;
 
         const mmprojList = data.mmprojs || [];
         const visionBlock = document.getElementById('vision-block');
         const mmprojSel = document.getElementById('mmproj-select');
-        if (mmprojList.length > 0) {
+        const visionHint = document.getElementById('vision-mmproj-hint');
+        const hasVisionProfile = !!(data.profile && data.profile.vision);
+        if (hasVisionProfile || mmprojList.length > 0) {
           visionBlock.style.display = 'block';
-          mmprojSel.innerHTML = '';
-          mmprojSel.disabled = false;
-          mmprojList.forEach(path => {
-            const opt = document.createElement('option');
-            opt.value = path;
-            opt.textContent = path.split('\\').pop().split('/').pop();
-            mmprojSel.appendChild(opt);
-          });
-          selectedMmproj = mmprojList[0];
-          mmprojSel.value = selectedMmproj;
+          if (mmprojList.length > 0) {
+            mmprojSel.innerHTML = '';
+            mmprojList.forEach(path => {
+              const opt = document.createElement('option');
+              opt.value = path;
+              opt.textContent = path.split('\\').pop().split('/').pop();
+              mmprojSel.appendChild(opt);
+            });
+            selectedMmproj = mmprojList[0];
+            mmprojSel.value = selectedMmproj;
+            if (visionHint) visionHint.style.display = 'none';
+          } else {
+            mmprojSel.innerHTML = '<option value="">-- 未找到 mmproj --</option>';
+            mmprojSel.disabled = true;
+            selectedMmproj = null;
+            document.getElementById('enable-mmproj').checked = false;
+            if (visionHint) {
+              const family = (data.profile && data.profile.family) || '';
+              visionHint.style.display = 'block';
+              visionHint.textContent = family === 'qwen4'
+                ? '模型目录中尚无 mmproj。请下载 mmproj-Qwen4-35B-A3B-Q8_0.gguf（或 BF16）到同一目录后再勾选 Vision。'
+                : '模型目录中尚无 mmproj，请将 mmproj-BF16.gguf 等与主模型同目录后再启用 Vision。';
+            }
+          }
         } else {
           visionBlock.style.display = 'none';
           mmprojSel.innerHTML = '<option value="">-- 未找到 mmproj --</option>';
           mmprojSel.disabled = true;
           selectedMmproj = null;
           document.getElementById('enable-mmproj').checked = false;
+          if (visionHint) visionHint.style.display = 'none';
         }
         onVisionToggle();
 
@@ -1995,6 +2243,7 @@
         return;
       }
       mmprojSel.disabled = !enabled || !selectedMmproj;
+      refreshLaunchCommandPreview();
     }
 
     function setLaunchConfigLocked(locked) {
@@ -2082,8 +2331,8 @@
         min_p: readPolicyNumeric('min-p-input', 0, false),
         presence_penalty: readPolicyNumeric('presence-penalty-input', 0, false),
         repetition_penalty: readPolicyNumeric('repetition-penalty-input', 1.0, false),
-        max_tokens: readPolicyNumeric('max-tokens-input', 131072, true),
-        max_reasoning_tokens: readPolicyNumeric('max-reasoning-tokens-input', 262144, true),
+        max_tokens: getMaxOutputTokensValue(),
+        max_reasoning_tokens: getMaxReasoningTokensValue(),
         custom_params_text: (document.getElementById('custom-params-input').value || ''),
         merge_priority: document.getElementById('merge-priority-select').value || 'api,custom,ui',
       };
@@ -2111,8 +2360,13 @@
         applySamplingPresetToForm(mode);
         setSamplingFieldsReadOnly(true);
       }
-      document.getElementById('max-tokens-input').value = policy.max_tokens ?? 131072;
-      document.getElementById('max-reasoning-tokens-input').value = policy.max_reasoning_tokens ?? 262144;
+      const maxOut = policy.max_tokens ?? 65536;
+      const maxReason = policy.max_reasoning_tokens ?? 131072;
+      setMaxOutputTokensValue(maxOut);
+      setMaxReasoningTokensValue(maxReason);
+      syncMaxOutputTokensMirror();
+      syncMaxReasoningTokensMirror();
+      updateMaxReasoningTokensFieldState();
       document.getElementById('custom-params-input').value = policy.custom_params_text || '';
       applyMergePriorityToForm(policy);
     }
@@ -2218,7 +2472,9 @@
     }
 
     function onThinkingToggleChanged() {
+      updateMaxReasoningTokensFieldState();
       onPolicyFieldChanged();
+      persistPolicyQuiet();
     }
 
     function onPolicyFieldChanged() {
@@ -2343,6 +2599,8 @@
         ...policySamplingForLlamaOverrides(),
       };
 
+      await persistPolicyQuiet();
+
       showLoading('正在启动 llama-server...');
       try {
         const res = await fetch('/api/start', {
@@ -2412,6 +2670,7 @@
         api_key: document.getElementById('api-key-input').value || '',
         n_gpu_layers: (document.getElementById('ngl-input').value || 'all').trim() || 'all',
         enable_mmproj: enableMmproj,
+        enable_engram_offload: document.getElementById('enable-engram-offload').checked,
       };
       if (enableMmproj && selectedMmproj) {
         ov.mmproj = selectedMmproj;
@@ -2458,6 +2717,7 @@
         'port-input', 'ctx-select', 'ctx-custom', 'ctk-input', 'ctv-input',
         'batch-input', 'ubatch-input', 'bind-input', 'api-key-input',
         'ngl-input', 'parallel-input',
+        'enable-engram-offload',
       ];
       ids.forEach(id => {
         const el = document.getElementById(id);
